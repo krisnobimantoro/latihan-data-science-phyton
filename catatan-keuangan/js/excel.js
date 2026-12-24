@@ -330,6 +330,7 @@ export async function parseWorkbook(ExcelJS, bytes, base = null, now = today()) 
       // ID baru dihitung dari isinya, supaya laptop dan HP menghasilkan ID yang sama.
       if (row.id && !seen.has(row.id)) rec.id = row.id;
       else {
+        delete rec.splitId; // salinan bagian struk menjadi transaksi sendiri
         const content = t + JSON.stringify([rec, row.refs]);
         let n = 0;
         do rec.id = `x-${hash(content + n++)}`; while (taken.has(rec.id));

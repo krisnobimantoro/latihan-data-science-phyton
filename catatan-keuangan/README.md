@@ -7,7 +7,7 @@ Aplikasi pencatatan keuangan pribadi untuk laptop dan HP. Semua catatan tersimpa
 - **Excel yang bisa Anda olah.** File boleh dibuka dan diedit langsung, atau dibaca dengan pandas.
 - **Tanpa server.** Data hanya ada di perangkat dan Google Drive Anda.
 
-Fitur: neraca kekayaan, anggaran dan sub-anggaran, dompet, transfer dengan biaya admin, kategori dan subkategori, tagihan dan transaksi berulang, hutang/piutang, target tabungan, acara, laporan, pencarian, mode gelap.
+Fitur: pecah satu struk ke beberapa kategori, neraca kekayaan, anggaran dan sub-anggaran, dompet, transfer dengan biaya admin, kategori dan subkategori, tagihan dan transaksi berulang, hutang/piutang, target tabungan, acara, laporan, pencarian, mode gelap.
 
 ## 1. Coba di laptop
 
@@ -58,6 +58,18 @@ HP membutuhkan alamat HTTPS. Yang termudah adalah GitHub Pages:
 5. Hubungkan Google Drive dengan akun yang sama seperti di laptop.
 
 Yang dipublikasikan hanya kode aplikasinya. Catatan keuangan Anda tidak pernah masuk ke GitHub.
+
+## Pecah kategori
+
+Untuk satu struk yang isinya bercampur, misalnya belanja bulanan:
+
+1. Tekan **Catat transaksi**, isi total struk, lalu tekan **Pecah ke beberapa kategori**.
+2. Pilih kategori dan isi jumlah tiap bagian. Hitungan seperti `25.000 + 12.500` boleh dipakai.
+3. Kosongkan satu jumlah. Aplikasi mengisinya dengan sisa total.
+
+Transaksi hanya bisa disimpan bila pembagiannya pas dengan total. Transaksi lama juga bisa dipecah: buka, lalu tekan tombol yang sama.
+
+Di Excel, tiap bagian menjadi satu baris biasa di sheet **Transaksi** dengan kategorinya sendiri, jadi rumus dan pandas tetap menghitung dengan benar. Bila tanggal atau dompet satu bagian diubah di Excel, bagian itu menjadi transaksi terpisah.
 
 ## Neraca kekayaan
 
@@ -123,7 +135,7 @@ Tidak ada proses build. Ubah file, muat ulang browser, selesai.
 | Client ID, nama file, mata uang | `config.js` |
 | Kolom data dan sheet Excel, kategori bawaan | `js/schema.js` |
 | Perhitungan saldo, anggaran, neraca, laporan | `js/logic.js` |
-| Formulir | `js/forms.js` |
+| Formulir | `js/forms.js`, `js/split.js` |
 | Halaman | `js/views/`, didaftarkan di `js/app.js` |
 | Warna dan tata letak | `css/app.css` |
 | Aturan penggabungan | `js/merge.js`, `js/sync.js` |

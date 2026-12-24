@@ -1,6 +1,6 @@
 // Potongan tampilan dan daftar pilihan yang dipakai banyak halaman.
 import { icon } from '../icons.js';
-import { balances, budgetParent } from '../logic.js';
+import { balances, budgetParent, splitIndex, splitKey, splitTotal } from '../logic.js';
 import { store } from '../store.js';
 import { daysBetween, fmtDate, fmtDayName, fmtMoney, fmtMonth, fmtRelative, html, today } from '../util.js';
 
@@ -68,12 +68,33 @@ export function txTitle(t) {
   const c = catInfo(t.categoryId);
   return { icon: c.icon, title: c.name };
 }
-export function txRow(t, { showDate = false } = {}) {
-  const { icon: ic, title } = txTitle(t);
+const rowNote = (t, showDate, total) => {
   const ev = t.eventId && get('events', t.eventId);
-  const sub = [showDate && fmtRelative(t.date), t.type !== 'transfer' && walletInfo(t.walletId).name, t.note, ev && `${ev.icon} ${ev.name}`].filter(Boolean).join(' · ');
+  return [showDate && fmtRelative(t.date), t.type !== 'transfer' && walletInfo(t.walletId).name, t.note, ev && `${ev.icon} ${ev.name}`, total && `bagian dari struk ${fmtMoney(total)}`].filter(Boolean).join(' · ');
+};
+export function txRow(t, { showDate = false, total = 0 } = {}) {
+  const { icon: ic, title } = txTitle(t);
   return html`<li><button type="button" class="row" data-act="edit-tx" data-id="${t.id}">
-    <span class="emoji">${ic}</span><span class="grow"><b>${title}</b><small>${sub}</small></span>${money(t.amount, t.type)}</button></li>`;
+    <span class="emoji">${ic}</span><span class="grow"><b>${title}</b><small>${rowNote(t, showDate, total)}</small></span>${money(t.amount, t.type)}</button></li>`;
+}
+// Baris untuk daftar transaksi. Bagian dari satu struk disatukan bila semuanya ada di daftar ini;
+// bila hanya sebagian (misalnya difilter per kategori), tampil sendiri dengan keterangan total struknya.
+export function txRows(txs, { showDate = false, detail = false, max = Infinity } = {}) {
+  const splits = splitIndex(store.data), shown = new Set(txs.map((t) => t.id)), done = new Set(), out = [];
+  for (const t of txs) {
+    if (out.length >= max) break;
+    const parts = splits.get(splitKey(t));
+    if (!parts) out.push(txRow(t, { showDate }));
+    else if (!parts.every((x) => shown.has(x.id))) out.push(txRow(t, { showDate, total: splitTotal(parts) }));
+    else if (!done.has(t.splitId)) { done.add(t.splitId); out.push(splitRow(parts, { showDate, detail })); }
+  }
+  return out;
+}
+function splitRow(parts, { showDate, detail }) {
+  const [t] = parts, names = parts.map((x) => catInfo(x.categoryId).name);
+  return html`<li><button type="button" class="row" data-act="edit-tx" data-id="${t.id}">
+    <span class="emoji">🧾</span><span class="grow"><b>${detail ? `Struk ${parts.length} bagian` : names.join(', ')}</b><small>${rowNote(t, showDate)}</small></span>${money(splitTotal(parts), t.type)}</button>
+    ${detail && html`<ul class="split-list">${parts.map((x) => html`<li class="bar-line"><span>${catInfo(x.categoryId).icon} ${catInfo(x.categoryId).name}</span><span class="num">${fmtMoney(x.amount)}</span></li>`)}</ul>`}</li>`;
 }
 export const byNewest = (a, b) => (a.date !== b.date ? (a.date < b.date ? 1 : -1) : a.createdAt < b.createdAt ? 1 : -1);
 
@@ -84,7 +105,7 @@ export function dayGroups(txs) {
     const net = items.reduce((s, t) => s + (t.type === 'income' ? t.amount : t.type === 'expense' ? -t.amount : 0), 0);
     return html`<section class="day"><header><span class="day-num">${Number(date.slice(8))}</span>
       <span class="grow"><b>${fmtDayName(date)}</b><small>${fmtMonth(date.slice(0, 7))}${date > today() ? ' · akan datang' : ''}</small></span><span class="num muted">${fmtMoney(net)}</span></header>
-      <ul class="rows">${items.map((t) => txRow(t))}</ul></section>`;
+      <ul class="rows">${txRows(items, { detail: true })}</ul></section>`;
   });
 }
 

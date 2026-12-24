@@ -1,6 +1,6 @@
 // Perhitungan keuangan. Semua fungsi murni: menerima data, mengembalikan hasil.
 import { ASSET_GROUPS } from './schema.js';
-import { addDays, addMonths, daysBetween, monthRange, round2, shiftMonth } from './util.js';
+import { addDays, addMonths, daysBetween, fmtMoney, monthRange, round2, shiftMonth } from './util.js';
 
 const list = (table) => Object.values(table);
 
@@ -30,6 +30,43 @@ export function balances(data, until = '') {
 export function totalBalance(data, until = '') {
   const b = balances(data, until);
   return round2(list(data.wallets).filter((w) => !w.excluded).reduce((s, w) => s + b[w.id], 0));
+}
+
+// ---------- Pecah kategori ----------
+// Satu struk campuran disimpan sebagai beberapa transaksi biasa dengan splitId yang sama, jadi saldo,
+// anggaran, laporan, dan rumus Excel menghitungnya tanpa aturan khusus.
+// Bagian yang tanggal atau dompetnya diubah lewat Excel tidak lagi dianggap satu struk.
+export const splitKey = (t) => (t.splitId && t.type === 'expense' ? [t.splitId, t.date, t.walletId].join('|') : '');
+const byCreated = (a, b) => (a.createdAt < b.createdAt ? -1 : a.createdAt > b.createdAt ? 1 : a.id < b.id ? -1 : 1);
+
+// Semua struk yang dipecah: kunci -> daftar bagiannya, sesuai urutan saat dicatat.
+export function splitIndex(data) {
+  const out = new Map();
+  for (const t of list(data.transactions)) {
+    const k = splitKey(t);
+    if (k) (out.get(k) || out.set(k, []).get(k)).push(t);
+  }
+  for (const [k, parts] of out) if (parts.length < 2) out.delete(k); else parts.sort(byCreated);
+  return out;
+}
+export const splitTotal = (parts) => round2(parts.reduce((s, t) => s + t.amount, 0));
+
+// Pembagian yang sedang diisi di formulir. Satu bagian boleh dikosongkan; isinya menjadi sisa total.
+// parts: [{ categoryId, text, amount }]. Baris yang kosong sama sekali diabaikan.
+export function splitPlan(total, parts) {
+  const rows = parts.filter((p) => p.categoryId || p.text), empty = rows.filter((p) => !p.text);
+  const left = round2((total || 0) - rows.reduce((s, p) => s + (p.amount || 0), 0));
+  const rest = empty.length === 1 && left > 0 ? empty[0] : null;
+  let error = '';
+  if (rows.some((p) => p.text && p.amount === null)) error = 'Hitungannya belum lengkap.';
+  else if (rows.some((p) => p.text && !(p.amount > 0))) error = 'Isi jumlah lebih dari 0.';
+  else if (rows.length < 2) error = 'Isi sedikitnya dua kategori.';
+  else if (rows.some((p) => !p.categoryId)) error = 'Pilih kategori untuk setiap bagian.';
+  else if (left < 0) error = `Pembagiannya kelebihan ${fmtMoney(-left)} dari total struk.`;
+  else if (empty.length > 1) error = 'Hanya satu jumlah yang boleh dikosongkan.';
+  else if (empty.length && !rest) error = 'Totalnya sudah habis dibagi. Isi atau hapus bagian yang kosong.';
+  else if (left > 0 && !rest) error = `Masih ada ${fmtMoney(left)} yang belum dibagi.`;
+  return { rows: rows.map((p) => (p === rest ? { ...p, amount: left } : p)), left, rest, error };
 }
 
 export const inRange = (tx, { from, to }) => tx.date >= from && tx.date <= to;
