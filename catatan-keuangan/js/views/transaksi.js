@@ -1,5 +1,5 @@
 import { icon } from '../icons.js';
-import { budgetMatcher, categoryFamily, inRange, summary, walletEffect } from '../logic.js';
+import { budgetMatcher, categoryFamily, inRange, splitIndex, splitKey, splitTotal, summary, walletEffect } from '../logic.js';
 import { store } from '../store.js';
 import { addDays, fmtMoney, fmtMonth, fmtRange, html, monthOf, monthRange, shiftMonth, today } from '../util.js';
 import { pick } from '../ui.js';
@@ -14,6 +14,9 @@ export function filterTx(p) {
   const budget = get('budgets', p.anggaran), inBudget = budget && budgetMatcher(store.data, budget);
   const q = (p.cari || '').trim().toLowerCase();
   const digits = q.replace(/\./g, '');
+  // Mencari jumlah juga mencocokkan total struk yang dipecah.
+  const splits = /^\d+$/.test(digits) ? splitIndex(store.data) : null;
+  const hasAmount = (t) => !!splits && [t.amount, splitTotal(splits.get(splitKey(t)) || [])].some((n) => n && String(n).includes(digits));
   return list('transactions').filter((t) =>
     (!p.dompet || t.walletId === p.dompet || t.toWalletId === p.dompet) &&
     (!family || family.has(t.categoryId)) &&
@@ -21,7 +24,7 @@ export function filterTx(p) {
     (!p.jenis || t.type === p.jenis || (['debt', 'asset'].includes(p.jenis) && t.type.startsWith(p.jenis))) &&
     (!inBudget || inBudget(t)) &&
     (!p.dari || t.date >= p.dari) && (!p.sampai || t.date <= p.sampai) &&
-    (!q || t.note.toLowerCase().includes(q) || catInfo(t.categoryId).name.toLowerCase().includes(q) || (get('debts', t.debtId)?.person || '').toLowerCase().includes(q) || (get('assets', t.assetId)?.name || '').toLowerCase().includes(q) || (/^\d+$/.test(digits) && String(t.amount).includes(digits))));
+    (!q || t.note.toLowerCase().includes(q) || catInfo(t.categoryId).name.toLowerCase().includes(q) || (get('debts', t.debtId)?.person || '').toLowerCase().includes(q) || (get('assets', t.assetId)?.name || '').toLowerCase().includes(q) || hasAmount(t)));
 }
 
 export function transaksi(p) {
@@ -35,7 +38,9 @@ export function transaksi(p) {
   const range = monthRange(ym);
   const txs = (wide ? matching : matching.filter((t) => inRange(t, range))).sort(byNewest);
   const sum = summary(txs);
-  const visible = txs.slice(0, shown);
+  let end = shown;
+  while (end < txs.length && splitKey(txs[end]) && splitKey(txs[end]) === splitKey(txs[end - 1])) end++; // jangan memotong struk di tengah
+  const visible = txs.slice(0, end);
 
   let balance = '';
   if (p.dompet && !wide && !p.kategori && !p.jenis && get('wallets', p.dompet)) {
@@ -59,7 +64,7 @@ export function transaksi(p) {
       <dl class="stats"><div><dt>Masuk</dt><dd class="in">${fmtMoney(sum.income)}</dd></div><div><dt>Keluar</dt><dd class="out">${fmtMoney(sum.expense)}</dd></div><div><dt>Selisih</dt><dd>${fmtMoney(sum.net)}</dd></div></dl>
       ${balance}
       ${visible.length ? dayGroups(visible) : empty(filtered ? 'Tidak ada transaksi yang cocok.' : `Belum ada transaksi di ${fmtMonth(ym)}.`, filtered ? html`<a class="btn small" href="#/transaksi">Hapus semua filter</a>` : html`<button type="button" class="btn small primary" data-act="new-tx">Catat transaksi</button>`)}
-      ${txs.length > shown && html`<button type="button" class="btn" data-act="show-more">Tampilkan ${Math.min(PAGE, txs.length - shown)} lagi</button>`}`,
+      ${txs.length > end && html`<button type="button" class="btn" data-act="show-more">Tampilkan ${Math.min(PAGE, txs.length - end)} lagi</button>`}`,
   };
 }
 export const showMore = () => { shown += PAGE; };

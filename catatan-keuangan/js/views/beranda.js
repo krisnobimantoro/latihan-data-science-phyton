@@ -4,7 +4,7 @@ import { chart } from '../charts.js';
 import { auth } from '../drive.js';
 import { store } from '../store.js';
 import { fmtCompact, fmtMoney, fmtMonth, html, monthRange, shiftMonth, today } from '../util.js';
-import { activeWallets, byNewest, categoryBars, currentBalances, dueText, empty, link, list, meter, more, section, txRow, txTitle } from './common.js';
+import { activeWallets, byNewest, categoryBars, currentBalances, dueText, empty, link, list, meter, more, section, txRows, txTitle } from './common.js';
 
 const hidden = () => localStorage.getItem('sembunyi') === 'ya';
 export const toggleHidden = () => localStorage.setItem('sembunyi', hidden() ? 'tidak' : 'ya');
@@ -20,7 +20,7 @@ export function beranda() {
   const budgets = list('budgets').map((b) => ({ b, s: budgetStatus(store.data, b, now) })).filter(({ s }) => s.state === 'running' && s.limit).sort((a, b) => b.s.ratio - a.s.ratio);
   const { netWorth } = balanceSheet(store.data, now), total = totalBalance(store.data, now);
   const cats = byCategory(store.data, month, 'expense');
-  const recent = txs.filter((t) => t.date <= now).sort(byNewest).slice(0, 6);
+  const recent = txs.filter((t) => t.date <= now).sort(byNewest);
 
   const thisMonth = cumulativeExpense(store.data, ym, now), lastMonth = cumulativeExpense(store.data, prev);
   const days = Math.max(thisMonth.length, lastMonth.length);
@@ -52,7 +52,7 @@ export function beranda() {
             series: [{ name: fmtMonth(prev), color: 'var(--series-rest)', values: pad(lastMonth, null) }, { name: fmtMonth(ym), color: 'var(--series-out)', values: pad(thisMonth, null), area: true }],
           })}`)}
         ${cats.rows.length > 0 && section('Paling banyak keluar', categoryBars(cats.rows, { max: 5, href: (r) => link('transaksi', { bulan: ym, kategori: r.id, jenis: 'expense' }) }), more(link('laporan', { di: ym }), 'Laporan'))}
-        ${recent.length > 0 && section('Transaksi terakhir', html`<ul class="rows">${recent.map((t) => txRow(t, { showDate: true }))}</ul>`, more('#/transaksi'))}
+        ${recent.length > 0 && section('Transaksi terakhir', html`<ul class="rows">${txRows(recent, { showDate: true, max: 6 })}</ul>`, more('#/transaksi'))}
       </div>`}<div class="stack wide-gap">
         ${section('Dompet', html`<ul class="rows">${activeWallets().map((w) => html`<li><a class="row" href="${link('transaksi', { dompet: w.id })}"><span class="emoji">${w.icon}</span><span class="grow"><b>${w.name}</b>${w.excluded && html`<small>Di luar total</small>`}</span><span class="num">${secret(saldo[w.id])}</span></a></li>`)}</ul>`, more('#/dompet', 'Kelola'))}
         ${section('Anggaran', budgets.length ? html`<ul class="budget-mini">${budgets.slice(0, 4).map(({ b, s }) => html`<li><div class="bar-line"><b>${b.name}</b><small>${s.remaining >= 0 ? `sisa ${fmtCompact(s.remaining)}` : `lewat ${fmtCompact(-s.remaining)}`}</small></div>${meter(s.ratio, s.level, s.totalDays > 1 ? s.timeRatio : undefined)}</li>`)}</ul>`

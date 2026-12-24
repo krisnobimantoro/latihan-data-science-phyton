@@ -6,7 +6,7 @@ const LOCAL = ['localhost', '127.0.0.1'].includes(self.location.hostname);
 const FILES = [
   './', 'config.js', 'manifest.webmanifest', 'css/app.css', 'vendor/exceljs.min.js', 'vendor/plus-jakarta-sans.woff2',
   'icons/icon.svg', 'icons/icon-192.png',
-  ...['app', 'charts', 'drive', 'excel-client', 'excel-worker', 'excel', 'forms', 'icons', 'logic', 'merge', 'schema', 'store', 'sync', 'syncer', 'theme', 'ui', 'util'].map((f) => `js/${f}.js`),
+  ...['app', 'charts', 'drive', 'excel-client', 'excel-worker', 'excel', 'forms', 'icons', 'logic', 'merge', 'schema', 'split', 'store', 'sync', 'syncer', 'theme', 'ui', 'util'].map((f) => `js/${f}.js`),
   ...['common', 'beranda', 'transaksi', 'anggaran', 'laporan', 'neraca', 'kelola', 'pengaturan'].map((f) => `js/views/${f}.js`),
 ];
 

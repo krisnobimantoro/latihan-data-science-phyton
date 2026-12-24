@@ -34,7 +34,25 @@ export function merge3(base, local, remote) {
       if (win) out[t][id] = win;
     }
   }
+  mergeSplits(base.transactions || {}, local.transactions || {}, remote.transactions || {}, out.transactions);
   return out;
+}
+
+// Struk yang dipecah harus utuh. Bila dua perangkat mengubah struk yang sama, ambil seluruhnya dari yang
+// terbaru; mencampur bagian dari keduanya bisa membuat jumlahnya tidak lagi cocok dengan struk.
+function mergeSplits(B, L, R, out) {
+  const splits = new Map();
+  for (const side of [B, L, R]) for (const t of Object.values(side)) if (t.splitId) (splits.get(t.splitId) || splits.set(t.splitId, new Set()).get(t.splitId)).add(t.id);
+  const latest = (side, ids) => ids.reduce((m, id) => (side[id]?.updatedAt > m ? side[id].updatedAt : m), '');
+  for (const set of splits.values()) {
+    const ids = [...set];
+    const changed = (side) => ids.some((id) => !sameRecord('transactions', side[id], B[id]));
+    if (!changed(L) || !changed(R) || ids.every((id) => sameRecord('transactions', L[id], R[id]))) continue;
+    // Hapus vs edit: edit menang, sama seperti transaksi biasa.
+    const gone = (side) => ids.every((id) => !side[id]);
+    const win = gone(R) || (!gone(L) && latest(L, ids) > latest(R, ids)) ? L : R;
+    for (const id of ids) if (win[id]) out[id] = win[id]; else delete out[id];
+  }
 }
 
 // Saat perangkat baru pertama kali terhubung ke file yang sudah ada, kategori bawaan yang

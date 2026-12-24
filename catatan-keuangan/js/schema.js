@@ -54,6 +54,7 @@ export const TABLES = {
       { key: 'debtId', label: 'Hutang/Piutang', type: 'ref', table: 'debts', width: 18 },
       { key: 'assetId', label: 'Aset', type: 'ref', table: 'assets', width: 18 },
       { key: 'recurringId', label: 'Berulang (ID)', type: 'text', hidden: true },
+      { key: 'splitId', label: 'Struk (ID)', type: 'text', hidden: true }, // sama = bagian dari satu struk yang dipecah
       { key: 'createdAt', label: 'Dibuat', type: 'text', hidden: true },
     ],
   },
@@ -183,6 +184,7 @@ export function normalize(table, rec) {
     if (out.type !== 'expense' && out.type !== 'income') out.categoryId = '';
     if (out.type !== 'transfer') out.toWalletId = '';
   }
+  if (table === 'transactions' && out.type !== 'expense') out.splitId = '';
   if (table === 'budgets') {
     if (out.scope === 'category' && !out.categoryId) out.scope = 'all';
     if (out.scope !== 'category') out.categoryId = '';

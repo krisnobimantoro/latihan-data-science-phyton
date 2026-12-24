@@ -351,6 +351,18 @@ main > .segmented { max-width: 360px; width: 100%; }
 .more[open] summary .icon { transform: rotate(180deg); }
 .more[open] { display: grid; gap: 14px; }
 .more .field + .field { margin-top: 14px; }
+.split-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.split-parts { display: grid; gap: 8px; margin: 4px 0 8px; }
+.split-parts li { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 148px) auto; align-items: center; gap: 4px 8px; }
+.split-parts .pick-btn { gap: 8px; min-height: 46px; padding: 4px 10px; font-size: 14px; line-height: 1.25; }
+.split-parts .pick-btn .emoji { width: 24px; }
+.split-parts .amount-box { padding: 0 10px; gap: 6px; font-size: 14px; }
+.field .split-parts .amount-box input { min-height: 44px; font-size: 16px; }
+.split-parts .icon-btn { width: 32px; margin-right: -6px; }
+.part-sum { grid-column: 2; }
+.split-status { margin: 10px 0; font-size: 13.5px; font-weight: 600; color: var(--ink-2); }
+.split-status.ok { color: var(--brand); } .split-status.near { color: var(--near-ink); } .split-status.over { color: var(--danger); }
+.split-list { display: grid; gap: 4px; padding: 0 0 12px 52px; font-size: 13.5px; color: var(--ink-2); }
 .form-actions { display: grid; gap: 8px; margin-top: 4px; }
 .choice-group.list { display: grid; gap: 6px; }
 .choice .meta { font-size: 13.5px; color: var(--ink-2); font-variant-numeric: tabular-nums; }

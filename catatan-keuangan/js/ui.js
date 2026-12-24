@@ -114,6 +114,7 @@ function pickIcon(selected) {
 // ---------- Formulir ----------
 // fields: daftar kolom. Jenis yang tersedia:
 //   amount | text | number | date | segmented | select | pick | toggle | icon | note (keterangan saja)
+//   custom: mount(elemen, nilai, ubah) menggambar sendiri dan mengembalikan fungsi penyegar.
 // Khusus amount: compact = kecil tanpa tombol hitung, negative = boleh minus, filled = boleh 0 tetapi tidak boleh kosong.
 // Setiap kolom boleh punya showIf(nilai), required, hint, dan options (daftar atau fungsi dari nilai).
 const call = (x, v) => (typeof x === 'function' ? x(v) : x);
@@ -137,6 +138,8 @@ export function formSheet({ title, fields, value, submit = 'Simpan', onSubmit, o
         return html`<select id="${id}" name="${f.key}">${call(f.options, v).map((o) => html`<option value="${o.value}" ${o.value === val ? html`selected` : ''}>${o.label}</option>`)}</select>`;
       case 'toggle':
         return html`<label class="toggle"><span>${call(f.label, v)}${f.hint && html`<small>${call(f.hint, v)}</small>`}</span><input id="${id}" name="${f.key}" type="checkbox" role="switch" ${val ? html`checked` : ''}></label>`;
+      case 'custom':
+        return html`<div data-custom></div>`;
       case 'pick':
       case 'icon':
         return html`<button type="button" id="${id}" class="pick-btn" data-pick="${f.key}"></button>`;
@@ -147,7 +150,7 @@ export function formSheet({ title, fields, value, submit = 'Simpan', onSubmit, o
     }
   };
   const field = (f) => html`<div class="field${f.compact ? ' compact' : ''}" data-field="${f.key}">
-    ${!['toggle', 'segmented', 'note'].includes(f.type) && html`<label class="label" for="${uidOf[f.key]}">${call(f.label, v)}</label>`}
+    ${!['toggle', 'segmented', 'note', 'custom'].includes(f.type) && html`<label class="label" for="${uidOf[f.key]}">${call(f.label, v)}</label>`}
     ${control(f)}<p class="hint" ${f.hint && f.type !== 'toggle' ? '' : html`hidden`}></p><p class="error" role="alert" hidden></p></div>`;
 
   const dlg = openSheet({
@@ -193,10 +196,12 @@ export function formSheet({ title, fields, value, submit = 'Simpan', onSubmit, o
       }
       if (f.type === 'segmented') { const on = w.querySelector(`input[value="${v[f.key]}"]`); if (on) on.checked = true; }
       if (f.type === 'toggle') w.querySelector('input').checked = !!v[f.key];
+      redraw[f.key]?.();
       if (f.type === 'icon') w.querySelector('button').innerHTML = html`<span class="emoji">${v[f.key]}</span><span class="grow">Ganti ikon</span>${icon('right', 18)}`;
     }
   }
   const change = (key) => { onChange?.(v, key); setError(key, ''); refresh(); };
+  const redraw = Object.fromEntries(fields.filter((f) => f.type === 'custom').map((f) => [f.key, f.mount(wrap(f.key).querySelector('[data-custom]'), v, () => change(f.key))]));
 
   form.addEventListener('input', (e) => {
     const f = fields.find((x) => x.key === e.target.name);
