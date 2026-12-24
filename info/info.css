@@ -1,0 +1,17 @@
+@font-face { font-family: 'Plus Jakarta Sans'; src: url('../catatan-keuangan/vendor/plus-jakarta-sans.woff2') format('woff2'); font-weight: 200 800; font-display: swap; }
+:root { color-scheme: light dark; --page: #f3f6f4; --ink: #14211c; --ink-2: #55655e; --line: #dde5e0; --brand: #0e6b4e; --brand-ink: #fff; }
+@media (prefers-color-scheme: dark) { :root { --page: #0c1210; --ink: #e9f0ec; --ink-2: #9caca4; --line: #2a3731; --brand: #4cc79b; --brand-ink: #06231a; } }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--page); color: var(--ink); font: 16px/1.65 'Plus Jakarta Sans', system-ui, sans-serif; }
+header, main, footer { max-width: 680px; margin: 0 auto; padding: 0 20px; }
+header { display: flex; align-items: center; gap: 12px; padding-top: 28px; font-weight: 700; }
+header a { display: flex; align-items: center; gap: 12px; color: inherit; text-decoration: none; }
+h1 { font-size: 1.9rem; line-height: 1.25; margin: 36px 0 12px; }
+h2 { font-size: 1.15rem; margin: 32px 0 8px; }
+p, ul { margin: 0 0 14px; }
+ul { padding-left: 22px; }
+li { margin-bottom: 6px; }
+a { color: var(--brand); }
+.date { color: var(--ink-2); }
+.button { display: inline-block; margin: 10px 0; padding: 12px 20px; border-radius: 12px; background: var(--brand); color: var(--brand-ink); font-weight: 700; text-decoration: none; }
+footer { display: flex; flex-wrap: wrap; gap: 8px 20px; margin-top: 48px; padding-top: 18px; padding-bottom: 40px; border-top: 1px solid var(--line); }
