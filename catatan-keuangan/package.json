@@ -1,0 +1,10 @@
+{
+  "name": "catatan-keuangan",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Pencatatan keuangan pribadi, tersimpan sebagai Excel di Google Drive",
+  "scripts": {
+    "test": "node --test"
+  }
+}
