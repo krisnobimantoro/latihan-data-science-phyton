@@ -16,11 +16,12 @@ import { beranda, toggleHidden } from './views/beranda.js';
 import { askFilter, showMore, transaksi } from './views/transaksi.js';
 import { anggaran } from './views/anggaran.js';
 import { laporan } from './views/laporan.js';
+import { aset, neraca } from './views/neraca.js';
 import { acara, berulang, dompet, hutang, kategori, lainnya, MENU, target } from './views/kelola.js';
 import { pengaturan } from './views/pengaturan.js';
 
 // Menambah halaman baru: buat fungsinya di views/, lalu daftarkan di sini dan di MENU.
-const PAGES = { beranda, transaksi, anggaran, laporan, dompet, target, hutang, berulang, acara, kategori, pengaturan, lainnya };
+const PAGES = { beranda, transaksi, anggaran, neraca, aset, laporan, dompet, target, hutang, berulang, acara, kategori, pengaturan, lainnya };
 const MAIN = [['beranda', 'home', 'Beranda'], ['transaksi', 'list', 'Transaksi'], ['anggaran', 'budget', 'Anggaran']];
 
 const $ = (s) => document.querySelector(s);
@@ -37,18 +38,21 @@ function render() {
   const main = $('#main');
   const typing = document.activeElement?.id === 'cari' ? document.activeElement.selectionEnd : null;
   $('#title').textContent = view.title;
+  $('#back').hidden = !view.back;
+  if (view.back) $('#back').href = view.back;
   document.title = `${view.title} · Catatan Keuangan`;
-  $('#page-action').innerHTML = view.action ? html`<button type="button" class="btn small" data-act="${view.action.act}" data-id="${view.action.data || ''}">${icon('plus', 18)}<span class="full">${view.action.label}</span><span class="short" aria-hidden="true">Baru</span></button>` : '';
+  $('#page-action').innerHTML = view.action ? html`<button type="button" class="btn small" data-act="${view.action.act}" data-id="${view.action.data || ''}">${icon('plus', 18)}<span class="full">${view.action.label}</span><span class="short" aria-hidden="true">${page === 'anggaran' && params.id ? 'Sub' : 'Baru'}</span></button>` : '';
   main.innerHTML = view.body;
   main.dataset.page = page;
   mountCharts(main);
   document.querySelectorAll('[data-nav]').forEach((a) => {
-    const on = a.dataset.nav === page || (a.dataset.nav === 'lainnya' && !MAIN.some(([p]) => p === page));
+    const on = a.dataset.nav === (page === 'aset' ? 'neraca' : page) || (a.dataset.nav === 'lainnya' && !MAIN.some(([p]) => p === page));
     a.classList.toggle('on', on);
     if (on) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
   });
-  if (page !== shownPage) scrollTo(0, 0);
-  shownPage = page;
+  const place = page + (params.id || '');
+  if (place !== shownPage) scrollTo(0, 0);
+  shownPage = place;
   if (typing !== null) { $('#cari')?.focus(); $('#cari')?.setSelectionRange(typing, typing); }
 }
 const go = (path, params) => { location.hash = link(path, params); };
@@ -96,7 +100,7 @@ onAction({
     const v = await askFilter(name, params);
     if (v !== undefined) go('transaksi', { ...params, [name]: v });
   },
-  'clear-filter': ({ name }) => go('transaksi', { ...route().params, [name]: '' }),
+  'clear-filter': ({ name }) => go('transaksi', { ...route().params, [name]: '', ...(name === 'dari' && { sampai: '', anggaran: '' }) }),
 
   'new-wallet': () => form.walletForm(),
   'edit-wallet': ({ id }) => form.walletForm(get('wallets', id)),
@@ -115,8 +119,18 @@ onAction({
   'edit-category': ({ id }) => form.categoryForm(get('categories', id)),
   'new-budget': () => form.budgetForm(),
   'edit-budget': ({ id }) => form.budgetForm(get('budgets', id)),
+  'new-sub': ({ id }) => form.budgetForm({ parentId: id }),
+
+  'new-asset': () => form.assetForm(),
+  'edit-asset': ({ id }) => form.assetForm(get('assets', id)),
+  'value-asset': ({ id }) => form.valuationForm(get('assets', id)),
+  'edit-valuation': ({ id }) => { const v = get('valuations', id); form.valuationForm(get('assets', v.assetId), v); },
+  'buy-asset': ({ id }) => form.transactionForm({ type: 'assetBuy', assetId: id }),
+  'sell-asset': ({ id }) => form.transactionForm({ type: 'assetSell', assetId: id }),
+  revalue: () => form.revalueForm(),
 
   'new-debt': () => form.debtForm(),
+  'old-debt': () => form.debtForm({ walletId: '' }), // hutang yang sudah ada sebelum mulai mencatat
   'edit-debt': ({ id }) => form.debtForm(get('debts', id)),
   'pay-debt': ({ id }) => form.debtPayForm(get('debts', id)),
   'debt-history': ({ id }) => {

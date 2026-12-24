@@ -68,7 +68,6 @@ export function addMonths(s, n) {
   return `${ny}-${pad(nm)}-${pad(Math.min(d, lastDay(ny, nm)))}`;
 }
 export const daysBetween = (a, b) => Math.round((utc(b) - utc(a)) / 86400000);
-export const weekday = (s) => utc(s).getUTCDay(); // 0 = Minggu
 export const monthOf = (s) => s.slice(0, 7);
 export const shiftMonth = (ym, n) => addMonths(ym + '-01', n).slice(0, 7);
 export function monthRange(ym) {
@@ -81,6 +80,8 @@ const dfmt = (opts) => {
   return (s) => f.format(utc(s));
 };
 export const fmtDate = dfmt({ day: 'numeric', month: 'short', year: 'numeric' });
+const fRange = new Intl.DateTimeFormat(CONFIG.lokal, { timeZone: 'UTC', day: 'numeric', month: 'short', year: 'numeric' });
+export const fmtRange = (from, to) => fRange.formatRange(utc(from), utc(to));
 export const fmtDayName = dfmt({ weekday: 'long' });
 const fMonthYear = dfmt({ month: 'long', year: 'numeric' });
 export const fmtMonth = (ym) => fMonthYear(ym + '-01');

@@ -2,7 +2,7 @@
 //
 // Menambah kolom baru cukup menambah satu baris di "fields": kolom itu otomatis
 // ikut tersimpan di perangkat, tertulis ke Excel, dan terbaca kembali.
-import { round2, isDate } from './util.js';
+import { hash, isDate, round2 } from './util.js';
 
 export const TX_TYPES = {
   expense: 'Pengeluaran',
@@ -10,13 +10,31 @@ export const TX_TYPES = {
   transfer: 'Transfer',
   debtIn: 'Pinjaman Masuk',
   debtOut: 'Pinjaman Keluar',
+  assetBuy: 'Beli Aset',
+  assetSell: 'Jual Aset',
 };
 export const CATEGORY_KINDS = { expense: 'Pengeluaran', income: 'Pemasukan' };
 export const WALLET_TYPES = {
   cash: 'Tunai', bank: 'Rekening Bank', ewallet: 'E-Wallet', credit: 'Kartu Kredit', goal: 'Target Tabungan', other: 'Lainnya',
 };
-export const BUDGET_PERIODS = { weekly: 'Mingguan', monthly: 'Bulanan', yearly: 'Tahunan', custom: 'Tanggal Khusus' };
+// Urutan ini juga menjadi urutan bagian di halaman Anggaran.
+export const BUDGET_PERIODS = {
+  daily: 'Harian', weekly: 'Mingguan', monthly: 'Bulanan', quarterly: '3 Bulanan', semester: '6 Bulanan', yearly: 'Tahunan', triennial: '3 Tahunan',
+  interval: 'Atur Sendiri', custom: 'Tanggal Khusus', inherit: 'Ikut Induk',
+};
+export const BUDGET_SCOPES = { category: 'Kategori', all: 'Semua Pengeluaran', subs: 'Gabungan Sub-anggaran' };
+export const TIME_UNITS = { day: 'Hari', week: 'Minggu', month: 'Bulan', year: 'Tahun' };
 export const DEBT_KINDS = { debt: 'Hutang', loan: 'Piutang' };
+// Jenis aset dan kelompoknya di neraca.
+export const ASSET_TYPES = {
+  deposit: 'Deposito', gold: 'Emas & Logam Mulia', securities: 'Saham & Reksa Dana', crypto: 'Kripto', pension: 'Dana Pensiun & JHT',
+  rental: 'Properti Investasi', business: 'Usaha', home: 'Rumah & Tanah', vehicle: 'Kendaraan', valuable: 'Barang Berharga', other: 'Aset Lain',
+};
+export const ASSET_GROUPS = {
+  liquid: { label: 'Aset lancar', types: ['deposit'] },
+  invest: { label: 'Aset investasi', types: ['gold', 'securities', 'crypto', 'pension', 'rental', 'business'] },
+  personal: { label: 'Aset yang dipakai', types: ['home', 'vehicle', 'valuable', 'other'] },
+};
 export const FREQUENCIES = { daily: 'Harian', weekly: 'Mingguan', monthly: 'Bulanan', yearly: 'Tahunan' };
 
 // Jenis kolom: text | number | date | bool | enum (pakai options) | ref (menunjuk tabel lain).
@@ -34,6 +52,7 @@ export const TABLES = {
       { key: 'note', label: 'Catatan', type: 'text', width: 40 },
       { key: 'eventId', label: 'Acara', type: 'ref', table: 'events', width: 18 },
       { key: 'debtId', label: 'Hutang/Piutang', type: 'ref', table: 'debts', width: 18 },
+      { key: 'assetId', label: 'Aset', type: 'ref', table: 'assets', width: 18 },
       { key: 'recurringId', label: 'Berulang (ID)', type: 'text', hidden: true },
       { key: 'createdAt', label: 'Dibuat', type: 'text', hidden: true },
     ],
@@ -64,12 +83,19 @@ export const TABLES = {
   },
   budgets: {
     sheet: 'Anggaran',
+    nameKey: 'name',
     fields: [
-      { key: 'categoryId', label: 'Kategori', type: 'ref', table: 'categories', width: 24 }, // kosong = semua pengeluaran
-      { key: 'amount', label: 'Batas', type: 'number', width: 16, required: true },
+      { key: 'name', label: 'Nama', type: 'text', width: 26 },
+      { key: 'parentId', label: 'Bagian Dari', type: 'ref', table: 'budgets', width: 24 }, // terisi = sub-anggaran
+      { key: 'scope', label: 'Cakupan', type: 'enum', options: BUDGET_SCOPES, default: 'category', width: 23 },
+      { key: 'categoryId', label: 'Kategori', type: 'ref', table: 'categories', width: 24 },
+      { key: 'amount', label: 'Batas', type: 'number', width: 16 },
+      { key: 'auto', label: 'Batas dari Sub', type: 'bool', width: 15 }, // batas = jumlah sub-anggarannya
       { key: 'period', label: 'Periode', type: 'enum', options: BUDGET_PERIODS, default: 'monthly', width: 16 },
-      { key: 'start', label: 'Mulai', type: 'date', width: 12 },
-      { key: 'end', label: 'Selesai', type: 'date', width: 12 },
+      { key: 'every', label: 'Setiap', type: 'number', width: 8, default: 1 }, // hanya untuk periode Atur Sendiri
+      { key: 'unit', label: 'Satuan', type: 'enum', options: TIME_UNITS, default: 'month', width: 10 },
+      { key: 'start', label: 'Mulai', type: 'date', width: 12 }, // kosong = mengikuti kalender
+      { key: 'end', label: 'Selesai', type: 'date', width: 12 }, // hanya untuk Tanggal Khusus
       { key: 'walletId', label: 'Dompet', type: 'ref', table: 'wallets', width: 18 }, // kosong = semua dompet
     ],
   },
@@ -111,6 +137,28 @@ export const TABLES = {
       { key: 'done', label: 'Sudah Selesai', type: 'bool', width: 14 },
     ],
   },
+  assets: {
+    sheet: 'Aset',
+    nameKey: 'name',
+    fields: [
+      { key: 'name', label: 'Nama', type: 'text', width: 28, required: true },
+      { key: 'type', label: 'Jenis', type: 'enum', options: ASSET_TYPES, default: 'other', width: 22 },
+      { key: 'icon', label: 'Ikon', type: 'text', width: 8, default: '💎' },
+      { key: 'cost', label: 'Harga Beli Awal', type: 'number', width: 18 }, // untuk aset yang sudah dimiliki sebelum mulai mencatat
+      { key: 'note', label: 'Catatan', type: 'text', width: 36 },
+    ],
+  },
+  // Riwayat nilai aset. Neraca memakai nilai terakhir sebelum tanggal yang dilihat.
+  valuations: {
+    sheet: 'Nilai Aset',
+    fields: [
+      { key: 'date', label: 'Tanggal', type: 'date', width: 12, required: true },
+      { key: 'assetId', label: 'Aset', type: 'ref', table: 'assets', width: 28, required: true },
+      { key: 'amount', label: 'Nilai', type: 'number', width: 18, required: true },
+      { key: 'note', label: 'Catatan', type: 'text', width: 36 },
+      { key: 'createdAt', label: 'Dibuat', type: 'text', hidden: true },
+    ],
+  },
 };
 export const TABLE_NAMES = Object.keys(TABLES);
 
@@ -135,8 +183,27 @@ export function normalize(table, rec) {
     if (out.type !== 'expense' && out.type !== 'income') out.categoryId = '';
     if (out.type !== 'transfer') out.toWalletId = '';
   }
+  if (table === 'budgets') {
+    if (out.scope === 'category' && !out.categoryId) out.scope = 'all';
+    if (out.scope !== 'category') out.categoryId = '';
+    if (out.parentId) out.auto = false; // hanya anggaran induk yang bisa dihitung dari sub-nya
+    if (out.auto) out.amount = 0;
+    if (out.period !== 'interval') Object.assign(out, { every: 1, unit: 'month' });
+  }
   out.updatedAt = rec.updatedAt || '';
   return out;
+}
+
+export const budgetTitle = (data, b) =>
+  b.name || (b.categoryId ? data.categories[b.categoryId]?.name : '') || (b.scope === 'subs' ? 'Anggaran' : 'Semua pengeluaran');
+
+// Menyesuaikan data yang disimpan versi lama aplikasi dengan kolom versi sekarang.
+export const SCHEMA_ID = hash(JSON.stringify(TABLE_NAMES.map((t) => [t, TABLES[t].fields.map((f) => f.key)])));
+export function upgrade(old) {
+  const data = emptyData();
+  for (const t of TABLE_NAMES) for (const id in old[t]) data[t][id] = normalize(t, old[t][id]);
+  for (const b of Object.values(data.budgets)) b.name = budgetTitle(data, b);
+  return data;
 }
 
 // Data awal. ID-nya tetap supaya laptop dan HP tidak membuat kategori ganda.

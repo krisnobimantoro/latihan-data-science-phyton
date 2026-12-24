@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { sameData } from '../js/merge.js';
-import { ExcelJS, clone, excel, sample } from './helpers.js';
+import { ExcelJS, clone, excel, richSample, sample } from './helpers.js';
 
 async function edit(bytes, fn) {
   const wb = new ExcelJS.Workbook();
@@ -19,6 +19,34 @@ test('data kembali utuh setelah ditulis dan dibaca', async () => {
   assert.deepEqual(data.transactions['t-2'], d.transactions['t-2']);
   assert.ok(sameData(d, data));
   assert.deepEqual([dirty, extras], [false, false]);
+});
+
+test('sub-anggaran, aset, dan riwayat nilainya kembali utuh', async () => {
+  const d = richSample();
+  const bytes = await excel.build(d);
+  const { data, dirty } = await excel.parse(bytes, d);
+  assert.ok(sameData(d, data) && !dirty);
+  assert.ok(sameData(d, (await excel.parse(bytes, null)).data));
+  const wb = new ExcelJS.Workbook();
+  await wb.xlsx.load(bytes);
+  const neraca = {};
+  wb.getWorksheet('Neraca').eachRow((r) => { for (const [a, b] of [[1, 2], [4, 5]]) { const v = r.getCell(b).value; if (r.getCell(a).value) neraca[r.getCell(a).value] = v?.result ?? v; } });
+  assert.equal(neraca['Emas Antam'], 11200000);
+  assert.equal(neraca['Total aset'], neraca['Kekayaan bersih']);
+});
+
+test('anggaran induk dan aset yang hanya ditulis namanya di Excel dibuatkan', async () => {
+  const d = sample();
+  const bytes = await edit(await excel.build(d), (wb) => {
+    newRow(wb.getWorksheet('Anggaran'), { Kategori: 'Listrik', Batas: 500000, 'Bagian Dari': 'Rumah', Periode: '3 Bulanan' });
+    newRow(wb.getWorksheet('Nilai Aset'), { Tanggal: '1/3/2026', Aset: 'Motor', Nilai: 12000000 });
+  });
+  const { data } = await excel.parse(bytes, d);
+  const listrik = Object.values(data.budgets).find((b) => b.name === 'Listrik');
+  assert.deepEqual([listrik.period, listrik.scope, data.budgets[listrik.parentId].name, data.budgets[listrik.parentId].auto], ['quarterly', 'category', 'Rumah', true]);
+  assert.equal(Object.values(data.assets)[0].name, 'Motor');
+  await assert.rejects(excel.parse(await edit(bytes, (wb) => newRow(wb.getWorksheet('Nilai Aset'), { Tanggal: '1/3/2026', Nilai: 1 })), d), /kolom Aset masih kosong/);
+  await assert.rejects(excel.parse(await edit(bytes, (wb) => newRow(wb.getWorksheet('Anggaran'), { Kategori: 'Air' })), d), /kolom Batas masih kosong/);
 });
 
 test('baris yang diketik manual di Excel terbaca, dengan ID yang sama di semua perangkat', async () => {
@@ -93,7 +121,7 @@ test('sheet tambahan buatan pengguna dipertahankan', async () => {
   assert.ok(parsed.extras);
   const wb = new ExcelJS.Workbook();
   await wb.xlsx.load(await excel.build(parsed.data, bytes));
-  assert.deepEqual(wb.worksheets.map((w) => w.name), ['Ringkasan', 'Transaksi', 'Dompet', 'Kategori', 'Anggaran', 'Hutang Piutang', 'Berulang', 'Acara', 'Analisis Saya']);
+  assert.deepEqual(wb.worksheets.map((w) => w.name), ['Ringkasan', 'Neraca', 'Transaksi', 'Dompet', 'Kategori', 'Anggaran', 'Hutang Piutang', 'Berulang', 'Acara', 'Aset', 'Nilai Aset', 'Analisis Saya']);
   assert.equal(wb.getWorksheet('Analisis Saya').getCell('A2').value.formula, 'SUM(Transaksi!E:E)');
   assert.ok(sameData(d, (await excel.parse(await excel.build(clone(d), bytes), d)).data));
 });

@@ -1,10 +1,10 @@
 import { icon } from '../icons.js';
-import { budgetStatus, byCategory, cumulativeExpense, inRange, isDue, summary, totalBalance } from '../logic.js';
+import { balanceSheet, budgetStatus, byCategory, cumulativeExpense, inRange, isDue, summary, totalBalance } from '../logic.js';
 import { chart } from '../charts.js';
 import { auth } from '../drive.js';
 import { store } from '../store.js';
 import { fmtCompact, fmtMoney, fmtMonth, html, monthRange, shiftMonth, today } from '../util.js';
-import { activeWallets, byNewest, catInfo, categoryBars, currentBalances, dueText, empty, link, list, meter, more, section, txRow, txTitle } from './common.js';
+import { activeWallets, byNewest, categoryBars, currentBalances, dueText, empty, link, list, meter, more, section, txRow, txTitle } from './common.js';
 
 const hidden = () => localStorage.getItem('sembunyi') === 'ya';
 export const toggleHidden = () => localStorage.setItem('sembunyi', hidden() ? 'tidak' : 'ya');
@@ -17,7 +17,8 @@ export function beranda() {
   const sum = summary(month);
   const saldo = currentBalances();
   const due = list('recurring').filter((r) => !r.auto && isDue(r, now)).sort((a, b) => (a.next < b.next ? -1 : 1));
-  const budgets = list('budgets').map((b) => ({ b, s: budgetStatus(store.data, b, now) })).filter(({ s }) => now >= s.from && now <= s.to).sort((a, b) => b.s.ratio - a.s.ratio);
+  const budgets = list('budgets').map((b) => ({ b, s: budgetStatus(store.data, b, now) })).filter(({ s }) => s.state === 'running' && s.limit).sort((a, b) => b.s.ratio - a.s.ratio);
+  const { netWorth } = balanceSheet(store.data, now), total = totalBalance(store.data, now);
   const cats = byCategory(store.data, month, 'expense');
   const recent = txs.filter((t) => t.date <= now).sort(byNewest).slice(0, 6);
 
@@ -33,12 +34,13 @@ export function beranda() {
     title: 'Beranda',
     body: html`<section class="hero">
         <div class="hero-top"><span>Total saldo</span><button type="button" class="icon-btn" data-act="toggle-hidden" aria-label="${hidden() ? 'Tampilkan saldo' : 'Sembunyikan saldo'}">${icon(hidden() ? 'eyeOff' : 'eye')}</button></div>
-        <p class="hero-total">${secret(totalBalance(store.data, now))}</p>
-        <dl><div><dt>Masuk bulan ini</dt><dd>${secret(sum.income)}</dd></div><div><dt>Keluar bulan ini</dt><dd>${secret(sum.expense)}</dd></div></dl>
+        <p class="hero-total">${secret(total)}</p>
+        <dl><div><dt>Masuk bulan ini</dt><dd>${secret(sum.income)}</dd></div><div><dt>Keluar bulan ini</dt><dd>${secret(sum.expense)}</dd></div>${netWorth !== total && html`<div><dt>Kekayaan bersih</dt><dd><a href="#/neraca">${secret(netWorth)}</a></dd></div>`}</dl>
       </section>
       ${!txs.length && html`<section class="card start"><h2>Mulai dari sini</h2><ol>
         <li><button type="button" data-act="edit-wallet" data-id="${activeWallets()[0]?.id}">Isi saldo dompet Tunai${icon('right', 18)}</button></li>
         <li><button type="button" data-act="new-wallet">Tambah rekening atau e-wallet${icon('right', 18)}</button></li>
+        <li><a href="#/neraca">Susun neraca: aset dan hutang yang sudah ada${icon('right', 18)}</a></li>
         <li><button type="button" data-act="new-tx">Catat transaksi pertama${icon('right', 18)}</button></li>
         ${!auth.connected && html`<li><a href="#/pengaturan">Hubungkan ke Google Drive${icon('right', 18)}</a></li>`}</ol></section>`}
       ${due.length > 0 && section('Tagihan jatuh tempo', html`<ul class="rows">${due.map((r) => html`<li class="row static"><span class="emoji">${txTitle(r).icon}</span><span class="grow"><b>${r.note || txTitle(r).title}</b><small>${fmtMoney(r.amount)} · ${dueText(r.next)}</small></span><button type="button" class="btn small primary" data-act="pay-bill" data-id="${r.id}">Bayar</button></li>`)}</ul>`, more('#/berulang'))}
@@ -53,8 +55,8 @@ export function beranda() {
         ${recent.length > 0 && section('Transaksi terakhir', html`<ul class="rows">${recent.map((t) => txRow(t, { showDate: true }))}</ul>`, more('#/transaksi'))}
       </div>`}<div class="stack wide-gap">
         ${section('Dompet', html`<ul class="rows">${activeWallets().map((w) => html`<li><a class="row" href="${link('transaksi', { dompet: w.id })}"><span class="emoji">${w.icon}</span><span class="grow"><b>${w.name}</b>${w.excluded && html`<small>Di luar total</small>`}</span><span class="num">${secret(saldo[w.id])}</span></a></li>`)}</ul>`, more('#/dompet', 'Kelola'))}
-        ${section('Anggaran', budgets.length ? html`<ul class="budget-mini">${budgets.slice(0, 4).map(({ b, s }) => html`<li><div class="bar-line"><b>${b.categoryId ? catInfo(b.categoryId).name : 'Semua pengeluaran'}</b><small>${s.remaining >= 0 ? `sisa ${fmtCompact(s.remaining)}` : `lewat ${fmtCompact(-s.remaining)}`}</small></div>${meter(s.ratio, s.level, s.timeRatio)}</li>`)}</ul>`
-          : empty('Tetapkan batas belanja per kategori supaya terlihat sisa uang yang aman dipakai.', html`<button type="button" class="btn small" data-act="new-budget">Buat anggaran</button>`), budgets.length > 0 && more('#/anggaran'))}
+        ${section('Anggaran', budgets.length ? html`<ul class="budget-mini">${budgets.slice(0, 4).map(({ b, s }) => html`<li><div class="bar-line"><b>${b.name}</b><small>${s.remaining >= 0 ? `sisa ${fmtCompact(s.remaining)}` : `lewat ${fmtCompact(-s.remaining)}`}</small></div>${meter(s.ratio, s.level, s.totalDays > 1 ? s.timeRatio : undefined)}</li>`)}</ul>`
+          : empty('Tetapkan batas belanja, harian sampai tahunan, supaya terlihat sisa uang yang aman dipakai.', html`<button type="button" class="btn small" data-act="new-budget">Buat anggaran</button>`), budgets.length > 0 && more('#/anggaran'))}
       </div></div>`,
   };
 }

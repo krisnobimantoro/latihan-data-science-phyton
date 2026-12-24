@@ -58,11 +58,13 @@ function frame(host, { min = 0, max, height = 200, labels, xEvery, xCenter }) {
 }
 
 // Batang berkelompok. series: [{ name, color, values }]
-function columns(host, { labels, titles = labels, series, height }) {
-  const max = Math.max(...series.flatMap((s) => s.values), 1);
+// limit: { name, value } menggambar garis putus-putus sebagai batas.
+function columns(host, { labels, titles = labels, series, height, limit }) {
+  const max = Math.max(...series.flatMap((s) => s.values), (limit?.value || 0) * 1.12, 1);
   const slot = host.clientWidth / labels.length;
-  const { svg, x, y, band, H, m } = frame(host, { max, height, labels, xCenter: true, xEvery: Math.ceil(34 / slot) });
+  const { svg, x, y, band, W, H, m } = frame(host, { max, height, labels, xCenter: true, xEvery: Math.ceil(34 / slot) });
   const bw = Math.min(24, Math.max(3, (band * 0.62 - 2 * (series.length - 1)) / series.length));
+  const rows = (i) => [...series.map((s) => ({ name: s.name, color: s.color, value: fmtMoney(s.values[i]) })), ...(limit ? [{ name: limit.name, color: 'var(--ink-2)', value: fmtMoney(limit.value) }] : [])];
   labels.forEach((_, i) => {
     const g = el('g', { class: 'band', tabindex: 0, 'aria-label': `${titles[i]}: ${series.map((s) => `${s.name} ${fmtMoney(s.values[i])}`).join(', ')}` });
     g.append(el('rect', { x: x(i) - band / 2, y: m.t, width: band, height: H - m.t - m.b, class: 'hit' }));
@@ -73,13 +75,17 @@ function columns(host, { labels, titles = labels, series, height }) {
       const top = y(v), h = y(0) - top, r = Math.min(4, bw / 2, h);
       g.append(el('path', { d: `M${left},${y(0)}V${top + r}Q${left},${top} ${left + r},${top}H${left + bw - r}Q${left + bw},${top} ${left + bw},${top + r}V${y(0)}Z`, fill: s.color }));
     });
-    const show = () => showTip(host, x(i), titles[i], series.map((s) => ({ name: s.name, color: s.color, value: fmtMoney(s.values[i]) })));
+    const show = () => showTip(host, x(i), titles[i], rows(i));
     g.addEventListener('pointerenter', show);
     g.addEventListener('focus', show);
     g.addEventListener('pointerleave', hideTip);
     g.addEventListener('blur', hideTip);
     svg.append(g);
   });
+  if (limit) {
+    svg.append(el('line', { x1: m.l, x2: W - m.r, y1: y(limit.value), y2: y(limit.value), class: 'limit' }));
+    svg.append(el('text', { x: W - m.r, y: y(limit.value) - 6, class: 'limit-label', 'text-anchor': 'end' }, `${limit.name} ${fmtCompact(limit.value)}`));
+  }
 }
 
 // Garis. series: [{ name, color, values (null = tidak ada data), area }]
@@ -123,12 +129,14 @@ export function chart(kind, opts) {
   const id = `g${++seq}`;
   pending.set(id, { kind, opts });
   const { series, titles = opts.labels, tableHead = 'Bulan', key } = opts;
+  // extra: kolom yang hanya muncul di tabel.
+  const cols = [...series, ...(opts.extra || []), ...(opts.limit ? [{ name: opts.limit.name, values: titles.map(() => opts.limit.value) }] : [])];
   return html`<figure class="chart">
     ${series.length > 1 && html`<div class="legend">${series.map((s) => html`<span><i class="${key || (kind === 'lines' ? 'line' : 'box')}" style="background:${s.color}"></i>${s.name}</span>`)}</div>`}
     <div class="chart-host" id="${id}" style="height:${opts.height || 200}px"></div>
     <details class="chart-table"><summary>Lihat sebagai tabel</summary><div class="table-wrap"><table>
-      <thead><tr><th>${tableHead}</th>${series.map((s) => html`<th>${s.name}</th>`)}</tr></thead>
-      <tbody>${titles.map((t, i) => html`<tr><td>${t}</td>${series.map((s) => html`<td>${s.values[i] === null ? '–' : fmtMoney(s.values[i])}</td>`)}</tr>`)}</tbody></table></div></details></figure>`;
+      <thead><tr><th>${tableHead}</th>${cols.map((s) => html`<th>${s.name}</th>`)}</tr></thead>
+      <tbody>${titles.map((t, i) => html`<tr><td>${t}</td>${cols.map((s) => html`<td>${s.values[i] === null ? '–' : fmtMoney(s.values[i])}</td>`)}</tr>`)}</tbody></table></div></details></figure>`;
 }
 const mounted = new Map();
 const resize = new ResizeObserver((entries) => entries.forEach(({ target }) => {

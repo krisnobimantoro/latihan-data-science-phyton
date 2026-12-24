@@ -7,7 +7,7 @@ Aplikasi pencatatan keuangan pribadi untuk laptop dan HP. Semua catatan tersimpa
 - **Excel yang bisa Anda olah.** File boleh dibuka dan diedit langsung, atau dibaca dengan pandas.
 - **Tanpa server.** Data hanya ada di perangkat dan Google Drive Anda.
 
-Fitur: dompet, transfer dengan biaya admin, kategori dan subkategori, anggaran, tagihan dan transaksi berulang, hutang/piutang, target tabungan, acara, laporan, pencarian, mode gelap.
+Fitur: neraca kekayaan, anggaran dan sub-anggaran, dompet, transfer dengan biaya admin, kategori dan subkategori, tagihan dan transaksi berulang, hutang/piutang, target tabungan, acara, laporan, pencarian, mode gelap.
 
 ## 1. Coba di laptop
 
@@ -28,11 +28,17 @@ Dilakukan sekali saja, gratis. Google sesekali mengganti nama menunya, jadi yang
 2. Buka **APIs & Services > Library**, cari **Google Drive API**, tekan **Enable**.
 3. Buka **Google Auth Platform** (dulu bernama OAuth consent screen). Isi nama aplikasi dan email Anda, pilih audiens **External**.
 4. Di bagian **Audience**, tekan **Publish app**. Kalau tetap berstatus *Testing*, tambahkan email Anda sebagai **Test user**; izinnya mungkin perlu diulang tiap minggu.
-5. Di bagian **Clients**, buat client baru jenis **Web application**. Pada **Authorized redirect URIs**, tambahkan kedua alamat ini persis, termasuk garis miring di akhir:
-   ```
-   http://localhost:8080/
-   https://krisnobimantoro.github.io/latihan-data-science-phyton/catatan-keuangan/
-   ```
+5. Di bagian **Clients**, buat client baru jenis **Web application**.
+   - **Authorized JavaScript origins**, tanpa garis miring di akhir:
+     ```
+     http://localhost:8080
+     https://krisnobimantoro.github.io
+     ```
+   - **Authorized redirect URIs**, dengan garis miring di akhir:
+     ```
+     http://localhost:8080/
+     https://krisnobimantoro.github.io/latihan-data-science-phyton/catatan-keuangan/
+     ```
 6. Salin **Client ID** ke `config.js`, pada `googleClientId`.
 7. Buka aplikasi, masuk ke **Pengaturan**, tekan **Hubungkan Google Drive**.
 
@@ -53,13 +59,40 @@ HP membutuhkan alamat HTTPS. Yang termudah adalah GitHub Pages:
 
 Yang dipublikasikan hanya kode aplikasinya. Catatan keuangan Anda tidak pernah masuk ke GitHub.
 
+## Neraca kekayaan
+
+Kekayaan bersih = semua harta dikurangi semua kewajiban, pada tanggal yang Anda pilih.
+
+| Bagian | Asalnya |
+| --- | --- |
+| Aset lancar | Saldo dompet dan piutang (otomatis), ditambah deposito |
+| Aset investasi | Emas, saham, reksa dana, kripto, dana pensiun, properti sewa, usaha |
+| Aset yang dipakai | Rumah, kendaraan, barang berharga |
+| Kewajiban jangka pendek | Kartu kredit dan dompet minus, hutang yang jatuh tempo dalam setahun atau tanpa jatuh tempo |
+| Kewajiban jangka panjang | Hutang yang jatuh tempo lebih dari setahun lagi, misalnya KPR |
+
+- **Aset yang sudah dimiliki:** tambahkan dengan nilai sekarang. **Aset yang baru dibeli:** pilih dompet asal uangnya. Saldo dompet berkurang, tetapi tidak dihitung sebagai pengeluaran karena uang hanya berubah bentuk.
+- **Hutang yang sudah berjalan:** pakai **Tambah hutang** di halaman Neraca dan isi sisa pokoknya. Saat membayar cicilan, isi pokok dan bunga terpisah: pokok mengurangi hutang, bunga menjadi pengeluaran.
+- **Nilai aset** tidak berubah sendiri. Tekan **Perbarui nilai** sebulan sekali, atau saat aplikasi mengingatkan. Riwayatnya disimpan, jadi neraca bulan-bulan lalu tetap benar.
+- Dompet bertanda "Jangan hitung dalam total saldo" tidak masuk neraca.
+
+## Anggaran dan sub-anggaran
+
+- **Cakupan:** satu kategori, semua pengeluaran, atau gabungan bebas berisi beberapa sub-anggaran.
+- **Periode:** harian, mingguan, bulanan, 3 bulanan, 6 bulanan, tahunan, 3 tahunan, atur sendiri (misalnya setiap 10 hari), atau tanggal khusus sekali saja.
+- **Awal periode** boleh digeser, misalnya bulanan mulai tanggal 25 mengikuti gajian.
+- **Sub boleh berbeda periode dari induknya.** Batasnya disetarakan otomatis: Rp 50.000 per hari di dalam anggaran bulan Desember dihitung Rp 1.550.000, dan pajak Rp 3.600.000 per tahun dihitung Rp 300.000 per bulan.
+- Batas induk bisa diisi sendiri atau otomatis dari jumlah sub-nya. Aplikasi menunjukkan batas yang belum dibagi, dan pengeluaran di luar sub mana pun.
+
 ## Mengedit file Excel langsung
 
 Boleh menambah, mengubah, atau menghapus baris. Aplikasi membacanya saat sinkron berikutnya.
 
 - Baris baru cukup diisi **Tanggal, Jumlah, Kategori, Dompet**. Nama kategori atau dompet yang belum ada akan dibuatkan.
+- Nilai aset bisa ditambah di sheet **Nilai Aset**, cukup Tanggal, Aset, dan Nilai. Sub-anggaran bisa ditambah di sheet **Anggaran** dengan mengisi kolom **Bagian Dari**.
 - Jangan mengubah judul kolom, nama sheet, atau kolom tersembunyi.
 - Tutup file setelah selesai, supaya tidak menimpa catatan yang masuk dari HP.
+- Sheet **Ringkasan** dan **Neraca** ditulis ulang oleh aplikasi, jadi jangan menambah catatan di sana.
 - Sheet tambahan buatan Anda dipertahankan, tetapi **grafik dan pivot table hilang** saat aplikasi menulis ulang file. Buat analisis seperti itu di file terpisah.
 - Kolom tambahan di dalam sheet bawaan aplikasi tidak dipertahankan.
 
@@ -89,7 +122,7 @@ Tidak ada proses build. Ubah file, muat ulang browser, selesai.
 | --- | --- |
 | Client ID, nama file, mata uang | `config.js` |
 | Kolom data dan sheet Excel, kategori bawaan | `js/schema.js` |
-| Perhitungan saldo, anggaran, laporan | `js/logic.js` |
+| Perhitungan saldo, anggaran, neraca, laporan | `js/logic.js` |
 | Formulir | `js/forms.js` |
 | Halaman | `js/views/`, didaftarkan di `js/app.js` |
 | Warna dan tata letak | `css/app.css` |

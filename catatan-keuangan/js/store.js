@@ -1,6 +1,6 @@
 // Penyimpanan lokal (IndexedDB). Aplikasi selalu membaca dan menulis di sini dulu,
 // jadi tetap berfungsi tanpa internet. Google Drive menyusul lewat sinkronisasi.
-import { defaultData, emptyData, normalize } from './schema.js';
+import { defaultData, emptyData, normalize, SCHEMA_ID, upgrade } from './schema.js';
 import { merge3 } from './merge.js';
 
 const DB = 'catatan-keuangan', STORE = 'kv';
@@ -37,7 +37,13 @@ export const store = {
     const req = indexedDB.open(DB, 1);
     req.onupgradeneeded = () => req.result.createObjectStore(STORE);
     db = await wrap(req);
-    await transact('readwrite', async (get, put) => { if (!(await get('data'))) put('data', defaultData()); });
+    await transact('readwrite', async (get, put) => {
+      const [data, base, version] = await Promise.all([get('data'), get('base'), get('skema')]);
+      if (data && version === SCHEMA_ID) return;
+      put('data', data ? upgrade(data) : defaultData());
+      if (base) put('base', upgrade(base));
+      put('skema', SCHEMA_ID);
+    });
     await this.reload();
     if (channel) channel.onmessage = async () => { await this.reload(); emit('tab-lain'); };
     navigator.storage?.persist?.().catch(() => {});

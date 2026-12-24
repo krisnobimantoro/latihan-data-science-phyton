@@ -1,6 +1,6 @@
 // Potongan tampilan dan daftar pilihan yang dipakai banyak halaman.
 import { icon } from '../icons.js';
-import { balances } from '../logic.js';
+import { balances, budgetParent } from '../logic.js';
 import { store } from '../store.js';
 import { daysBetween, fmtDate, fmtDayName, fmtMoney, fmtMonth, fmtRelative, html, today } from '../util.js';
 
@@ -38,6 +38,8 @@ export function categoryOptions(kind) {
     }),
   ];
 }
+// Semua anggaran utama (bukan sub-anggaran).
+export const mainBudgets = () => list('budgets').filter((b) => !budgetParent(store.data, b));
 export const eventOptions = (keep = '') => list('events').filter((e) => !e.done || e.id === keep).map((e) => ({ value: e.id, label: e.name, icon: e.icon }));
 
 // ---------- Potongan tampilan ----------
@@ -58,6 +60,10 @@ export function txTitle(t) {
     const loan = d?.kind === 'loan';
     const title = t.type === 'debtIn' ? (loan ? `${who} membayar` : `Pinjam dari ${who}`) : loan ? `Dipinjam ${who}` : `Bayar hutang ke ${who}`;
     return { icon: '🤝', title };
+  }
+  if (t.type === 'assetBuy' || t.type === 'assetSell') {
+    const a = get('assets', t.assetId) || { icon: '💎', name: 'aset' };
+    return { icon: a.icon, title: `${t.type === 'assetBuy' ? 'Beli' : 'Jual'} ${a.name}` };
   }
   const c = catInfo(t.categoryId);
   return { icon: c.icon, title: c.name };

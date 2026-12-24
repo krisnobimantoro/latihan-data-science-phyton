@@ -113,7 +113,8 @@ function pickIcon(selected) {
 
 // ---------- Formulir ----------
 // fields: daftar kolom. Jenis yang tersedia:
-//   amount | text | number | date | segmented | select | pick | toggle | icon
+//   amount | text | number | date | segmented | select | pick | toggle | icon | note (keterangan saja)
+// Khusus amount: compact = kecil tanpa tombol hitung, negative = boleh minus, filled = boleh 0 tetapi tidak boleh kosong.
 // Setiap kolom boleh punya showIf(nilai), required, hint, dan options (daftar atau fungsi dari nilai).
 const call = (x, v) => (typeof x === 'function' ? x(v) : x);
 let fieldSeq = 0;
@@ -127,7 +128,9 @@ export function formSheet({ title, fields, value, submit = 'Simpan', onSubmit, o
     switch (f.type) {
       case 'amount':
         return html`<div class="amount-box"><span aria-hidden="true">Rp</span><input id="${id}" name="${f.key}" inputmode="decimal" autocomplete="off" placeholder="0" value="${val ? formatAmountInput(String(val).replace('.', ',')) : ''}"></div>
-          <div class="amount-keys" aria-label="Tombol hitung">${['000', '+', '−', '×', '÷'].map((k) => html`<button type="button" tabindex="-1" data-key="${k}" data-for="${id}">${k}</button>`)}</div>`;
+          ${!f.compact && html`<div class="amount-keys" aria-label="Tombol hitung">${['000', '+', '−', '×', '÷'].map((k) => html`<button type="button" tabindex="-1" data-key="${k}" data-for="${id}">${k}</button>`)}</div>`}`;
+      case 'note':
+        return html`<p class="sheet-text">${call(f.label, v)}</p>`;
       case 'segmented':
         return html`<div class="segmented" role="radiogroup" aria-label="${call(f.label, v)}">${call(f.options, v).map((o) => html`<label><input type="radio" name="${f.key}" value="${o.value}" ${o.value === val ? html`checked` : ''}><span>${o.label}</span></label>`)}</div>`;
       case 'select':
@@ -143,8 +146,8 @@ export function formSheet({ title, fields, value, submit = 'Simpan', onSubmit, o
         return html`<input id="${id}" name="${f.key}" type="${f.type === 'number' ? 'number' : 'text'}" ${f.type === 'number' ? html`min="1" step="1" inputmode="numeric"` : ''} value="${val ?? ''}" placeholder="${f.placeholder || ''}" maxlength="500" autocomplete="off" ${f.list ? html`list="${id}-l"` : ''}>${f.list && html`<datalist id="${id}-l">${f.list.map((x) => html`<option value="${x}"></option>`)}</datalist>`}`;
     }
   };
-  const field = (f) => html`<div class="field" data-field="${f.key}">
-    ${f.type !== 'toggle' && f.type !== 'segmented' && html`<label class="label" for="${uidOf[f.key]}">${call(f.label, v)}</label>`}
+  const field = (f) => html`<div class="field${f.compact ? ' compact' : ''}" data-field="${f.key}">
+    ${!['toggle', 'segmented', 'note'].includes(f.type) && html`<label class="label" for="${uidOf[f.key]}">${call(f.label, v)}</label>`}
     ${control(f)}<p class="hint" ${f.hint && f.type !== 'toggle' ? '' : html`hidden`}></p><p class="error" role="alert" hidden></p></div>`;
 
   const dlg = openSheet({
@@ -170,7 +173,8 @@ export function formSheet({ title, fields, value, submit = 'Simpan', onSubmit, o
       w.hidden = !!f.showIf && !f.showIf(v);
       const label = w.querySelector(':scope > .label');
       if (label) label.textContent = call(f.label, v);
-      if (f.hint && f.type !== 'toggle') {
+      const math = f.type === 'amount' && /[+−×÷]/.test(w.querySelector('input').value); // hasil hitungan sedang tampil di sini
+      if (f.hint && f.type !== 'toggle' && !math) {
         const h = call(f.hint, v), p = w.querySelector('.hint');
         p.textContent = h || '';
         p.hidden = !h;
@@ -181,6 +185,14 @@ export function formSheet({ title, fields, value, submit = 'Simpan', onSubmit, o
         if (!o) v[f.key] = '';
         w.querySelector('button').innerHTML = html`${o && html`<span class="emoji">${o.icon}</span>`}<span class="grow${o ? '' : ' muted'}">${o ? o.label : f.empty || 'Pilih'}</span>${icon('right', 18)}`;
       }
+      if (f.type === 'select' && typeof f.options === 'function') {
+        const opts = f.options(v), el = w.querySelector('select');
+        if (!opts.some((o) => o.value === v[f.key])) v[f.key] = opts[0].value;
+        el.innerHTML = html`${opts.map((o) => html`<option value="${o.value}">${o.label}</option>`)}`;
+        el.value = v[f.key];
+      }
+      if (f.type === 'segmented') { const on = w.querySelector(`input[value="${v[f.key]}"]`); if (on) on.checked = true; }
+      if (f.type === 'toggle') w.querySelector('input').checked = !!v[f.key];
       if (f.type === 'icon') w.querySelector('button').innerHTML = html`<span class="emoji">${v[f.key]}</span><span class="grow">Ganti ikon</span>${icon('right', 18)}`;
     }
   }
@@ -197,9 +209,9 @@ export function formSheet({ title, fields, value, submit = 'Simpan', onSubmit, o
       v[f.key] = parseAmount(el.value);
       const p = wrap(f.key).querySelector('.hint');
       const isMath = /[+−×÷]/.test(el.value);
-      p.hidden = !isMath;
-      p.textContent = isMath && v[f.key] !== null ? `= ${fmtMoney(v[f.key])}` : '';
       setError(f.key, '');
+      refresh();
+      if (isMath) { p.hidden = v[f.key] === null; p.textContent = `= ${fmtMoney(v[f.key] ?? 0)}`; } else if (!f.hint) p.hidden = true;
       return;
     }
     v[f.key] = f.type === 'toggle' ? e.target.checked : f.type === 'number' ? Number(e.target.value) : e.target.value;
@@ -233,6 +245,7 @@ export function formSheet({ title, fields, value, submit = 'Simpan', onSubmit, o
         v[f.key] = n ?? 0;
         if (input.value.trim() && n === null) message = 'Hitungannya belum lengkap.';
         else if (f.required && !(n > 0)) message = 'Isi jumlah lebih dari 0.';
+        else if (f.filled && !input.value.trim()) message = 'Isi nilainya, atau 0 bila sudah tidak ada.';
         else if (n < 0 && !f.negative) message = 'Jumlah tidak boleh minus.';
       } else if (f.required && !String(v[f.key] ?? '').trim()) message = f.required === true ? `${call(f.label, v)} perlu diisi.` : f.required;
       message ||= f.check?.(v) || '';

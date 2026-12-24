@@ -97,7 +97,8 @@ export function acara() {
 }
 
 export const MENU = [
-  ['laporan', 'chart', 'Laporan', 'Kategori, tren bulanan, dan saldo'],
+  ['neraca', 'balance', 'Neraca Kekayaan', 'Aset, hutang, dan kekayaan bersih'],
+  ['laporan', 'chart', 'Laporan', 'Kategori dan tren bulanan'],
   ['dompet', 'wallet', 'Dompet', 'Tunai, rekening, dan e-wallet'],
   ['target', 'goal', 'Target Tabungan', 'Dana darurat, liburan, dan lainnya'],
   ['hutang', 'debt', 'Hutang & Piutang', 'Pinjaman dan pembayarannya'],
