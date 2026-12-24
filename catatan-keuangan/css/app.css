@@ -62,7 +62,7 @@
 body { margin: 0; background: var(--page); color: var(--ink); font: 400 15px/1.5 'Plus Jakarta Sans', system-ui, sans-serif; -webkit-text-size-adjust: 100%; overflow-wrap: anywhere; }
 h1, h2, p, ul, ol, dl, dd, figure { margin: 0; padding: 0; }
 ul, ol { list-style: none; }
-h1 { font-size: 22px; font-weight: 700; letter-spacing: -.015em; }
+h1 { font-size: 22px; font-weight: 700; letter-spacing: -.015em; line-height: 1.2; }
 h2 { font-size: 15px; font-weight: 700; }
 b, strong { font-weight: 600; }
 small { font-size: 13px; color: var(--ink-2); font-weight: 400; }
@@ -84,6 +84,7 @@ button { background: none; border: 0; padding: 0; text-align: inherit; cursor: p
 .top { display: flex; align-items: center; gap: 10px; min-height: 60px; padding-top: env(safe-area-inset-top); }
 .top h1 { flex: 1; min-width: 0; }
 .top .short { display: none; }
+#back { margin: 0 -6px 0 -10px; }
 @media (max-width: 599px) { .top .full { position: absolute; width: 1px; height: 1px; overflow: hidden; opacity: 0; } .top .short { display: inline; } }
 main { display: grid; gap: 14px; grid-template-columns: minmax(0, 1fr); }
 .sync { display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 0 12px; border-radius: 99px; background: var(--sunken); color: var(--ink-2); font-size: 13px; font-weight: 600; white-space: nowrap; }
@@ -204,6 +205,41 @@ main > .empty { justify-items: center; text-align: center; margin: 48px auto; }
 .debts li + li { border-top: 1px solid var(--line); }
 .debts li:last-child { padding-bottom: 0; }
 
+/* ---------- Anggaran bertingkat ---------- */
+.subs { display: grid; border-top: 1px solid var(--line); }
+.subs li + li { border-top: 1px solid var(--line); }
+.subs button { display: grid; gap: 6px; width: 100%; padding: 12px 0; }
+.subs .meter { height: 6px; }
+.subs .plain { padding: 10px 0; font-size: 13.5px; color: var(--ink-2); }
+.subs .plain.over { color: var(--danger); font-weight: 600; }
+.subs .plain .icon { vertical-align: -2px; margin-right: 4px; }
+.card > .subs { border-top: 0; margin: -6px 0; }
+.budget header a b, .budget header a small { display: block; }
+
+/* ---------- Neraca ---------- */
+.hero-sub { margin-top: 4px; color: var(--hero-2); }
+.hero dd a { text-decoration: underline; text-decoration-color: rgb(255 255 255 / .35); text-underline-offset: 4px; }
+.compare { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; font-size: 14px; color: var(--ink-2); }
+.compare .segmented { flex: 1 1 300px; max-width: 400px; }
+.compare .segmented a { padding: 0 6px; }
+.statement .group + .group { margin-top: 14px; }
+.statement .group > .bar-line { padding: 8px 0; border-bottom: 1px solid var(--line); color: var(--ink-2); font-size: 14px; }
+.statement h3 { margin: 0; font-size: 14px; font-weight: 600; }
+.value { text-align: right; }
+.value .num, .value small { display: block; }
+.value .num:first-child { font-weight: 600; }
+.statement .total { margin-top: 10px; padding-top: 12px; border-top: 2px solid var(--ink); font-size: 16px; }
+.lines { margin-top: 6px; }
+.lines li { padding: 9px 0; }
+.lines li + li { border-top: 1px solid var(--line); }
+.nudge { display: flex; align-items: center; gap: 14px; background: var(--near-track); }
+.nudge b, .nudge small { display: block; }
+.health { display: grid; gap: 18px; }
+.verdict { display: inline-flex; align-items: center; gap: 4px; font-size: 13.5px; font-weight: 600; color: var(--brand); white-space: nowrap; }
+.verdict.near { color: var(--near-ink); } .verdict.over { color: var(--danger); }
+.icon-btn.off { opacity: .3; }
+.icon-btn.off:hover { background: none; }
+
 /* ---------- Transaksi ---------- */
 .toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
 .toolbar .search { flex: 1 1 260px; }
@@ -240,6 +276,8 @@ main > .empty { justify-items: center; text-align: center; margin: 48px auto; }
 svg .gridline { stroke: var(--grid); }
 svg .axis { stroke: var(--axis); }
 svg .cross { stroke: var(--axis); }
+svg .limit { stroke: var(--ink-2); stroke-width: 1.5; stroke-dasharray: 6 4; pointer-events: none; }
+svg .limit-label { fill: var(--ink-2); font-size: 12px; font-weight: 600; paint-order: stroke; stroke: var(--surface); stroke-width: 4px; }
 svg .tick { fill: var(--ink-2); font-size: 11.5px; font-variant-numeric: tabular-nums; }
 svg .hit { fill: transparent; outline: none; }
 svg .band { outline: none; }
@@ -284,10 +322,9 @@ form { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; }
 .amount-box { display: flex; align-items: baseline; gap: 8px; padding: 6px 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--page); color: var(--ink-2); font-weight: 600; }
 .amount-box:focus-within { outline: 2px solid var(--brand); outline-offset: -1px; }
 .field .amount-box input { flex: 1; border: 0; padding: 0; background: none; outline: 0; font-size: 26px; font-weight: 700; letter-spacing: -.02em; color: var(--ink); }
-.field[data-field="fee"] .amount-box input { font-size: 18px; }
+.field.compact .amount-box input { font-size: 18px; }
 .amount-keys { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; }
 .amount-keys button { min-height: 36px; border-radius: 9px; background: var(--sunken); text-align: center; font-weight: 600; }
-.field[data-field="fee"] .amount-keys { display: none; }
 .date-row { display: flex; gap: 8px; }
 .date-row .chip { min-height: 46px; border-radius: 12px; background: var(--page); }
 .pick-btn, .choice { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 48px; padding: 4px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--page); font-weight: 500; }

@@ -1,10 +1,10 @@
 // Semua formulir pencatatan. Setiap fungsi membuka lembar, menyimpan, lalu menutupnya.
-import { BUDGET_PERIODS, CATEGORY_KINDS, DEBT_KINDS, FREQUENCIES, WALLET_TYPES } from './schema.js';
-import { debtStatus, nextAfter } from './logic.js';
+import { ASSET_TYPES, BUDGET_PERIODS, CATEGORY_KINDS, DEBT_KINDS, FREQUENCIES, normalize, TIME_UNITS, WALLET_TYPES } from './schema.js';
+import { assetTxs, assetValue, assetValuations, budgetPlan, budgetRange, budgetSubs, categoryFamily, debtStatus, nextAfter, subShare, usualSpending } from './logic.js';
 import { store } from './store.js';
-import { addDays, fmtDate, fmtMoney, round2, today, uid } from './util.js';
-import { confirmSheet, formSheet, pick, toast } from './ui.js';
-import { activeWallets, catInfo, categoryOptions, currentBalances, eventOptions, get, list, sortedCategories, walletOptions } from './views/common.js';
+import { addDays, fmtDate, fmtMoney, fmtRange, round2, today, uid } from './util.js';
+import { choose, confirmSheet, formSheet, pick, toast } from './ui.js';
+import { activeWallets, catInfo, categoryOptions, currentBalances, eventOptions, get, list, mainBudgets, sortedCategories, walletOptions } from './views/common.js';
 
 const entries = (o) => Object.entries(o).map(([value, label]) => ({ value, label }));
 const lastWallet = () => {
@@ -29,15 +29,26 @@ const categoryField = (kindOf) => ({
 export function transactionForm(preset = {}, { after } = {}) {
   const editing = !!preset.id;
   const debt = preset.type === 'debtIn' || preset.type === 'debtOut';
-  const value = { type: 'expense', date: today(), walletId: lastWallet(), categoryId: '', toWalletId: '', note: '', eventId: '', repeat: '', fee: 0, ...preset };
+  const asset = preset.type === 'assetBuy' || preset.type === 'assetSell' ? get('assets', preset.assetId) || { name: 'aset' } : null;
+  const special = debt || !!asset;
+  const value = { type: 'expense', date: today(), walletId: lastWallet(), categoryId: '', toWalletId: '', note: '', eventId: '', repeat: '', fee: 0, soldOut: false, ...preset };
   const isTransfer = (v) => v.type === 'transfer';
+  // Membayar hutang sendiri, atau menerima pembayaran piutang: bunganya dicatat terpisah dari pokok.
+  const owner = debt && get('debts', preset.debtId);
+  const repayment = !editing && owner && (owner.kind === 'debt') === (preset.type === 'debtOut');
+  const feeRecord = (v) => {
+    if (isTransfer(v)) return { type: 'expense', categoryId: known('cat-admin', known('cat-lain')), note: 'Biaya transfer' };
+    if (owner?.kind === 'loan') return { type: 'income', categoryId: known('cat-investasi', known('cat-pendapatan-lain')), note: `Bunga dari ${owner.person}` };
+    return { type: 'expense', categoryId: known('cat-cicilan', known('cat-lain')), note: `Bunga dan biaya ${owner?.person || ''}`.trim() };
+  };
   const save = async (v) => {
     const rec = { ...preset, ...v, id: preset.id || uid('t'), createdAt: preset.createdAt || new Date().toISOString() };
-    delete rec.repeat;
-    delete rec.fee;
+    for (const k of ['repeat', 'fee', 'soldOut']) delete rec[k];
     await store.commit(({ put }) => {
       put('transactions', rec);
-      if (isTransfer(v) && v.fee > 0) put('transactions', { id: uid('t'), date: v.date, type: 'expense', amount: v.fee, categoryId: known('cat-admin', known('cat-lain')), walletId: v.walletId, note: 'Biaya transfer', createdAt: rec.createdAt });
+      if (v.fee > 0 && (isTransfer(v) || repayment)) put('transactions', { ...feeRecord(v), id: uid('t'), date: v.date, amount: v.fee, walletId: v.walletId, createdAt: rec.createdAt });
+      // Terjual habis: nilainya ditutup menjadi nol walau harga jual berbeda dari nilai tercatat.
+      if (v.soldOut) put('valuations', valuation(preset.assetId, v.date, 0, 'Terjual habis', 1));
       if (v.repeat) {
         const rule = { id: uid('r'), type: v.type, amount: v.amount, categoryId: v.categoryId, walletId: v.walletId, toWalletId: v.toWalletId, note: v.note, freq: v.repeat, interval: 1, start: v.date, auto: true };
         // Tanggal yang sudah lewat tidak diisi mundur; jadwal dimulai dari yang berikutnya.
@@ -48,18 +59,19 @@ export function transactionForm(preset = {}, { after } = {}) {
     if (v.type === 'expense' || v.type === 'income') localStorage.setItem('dompet-terakhir', v.walletId);
   };
   return formSheet({
-    title: editing ? 'Ubah transaksi' : debt ? 'Pembayaran' : 'Catat transaksi',
+    title: asset ? `${preset.type === 'assetBuy' ? 'Beli' : 'Jual'} ${asset.name}` : editing ? 'Ubah transaksi' : debt ? 'Pembayaran' : 'Catat transaksi',
     value,
     fields: [
-      { key: 'type', label: 'Jenis', type: 'segmented', showIf: () => !debt, options: [{ value: 'expense', label: 'Pengeluaran' }, { value: 'income', label: 'Pemasukan' }, { value: 'transfer', label: 'Transfer' }] },
-      { key: 'amount', label: 'Jumlah', type: 'amount', required: true },
-      { ...categoryField((v) => v.type), showIf: (v) => !debt && !isTransfer(v) },
-      { key: 'walletId', label: (v) => (isTransfer(v) ? 'Dari dompet' : 'Dompet'), type: 'pick', options: () => walletOptions(preset.walletId), required: debt ? false : 'Pilih dompet.', empty: debt ? 'Tidak memengaruhi saldo dompet' : undefined, createLabel: 'Dompet baru', onCreate: () => walletForm() },
+      { key: 'type', label: 'Jenis', type: 'segmented', showIf: () => !special, options: [{ value: 'expense', label: 'Pengeluaran' }, { value: 'income', label: 'Pemasukan' }, { value: 'transfer', label: 'Transfer' }] },
+      { key: 'amount', label: repayment ? 'Pokok' : 'Jumlah', type: 'amount', required: true },
+      { ...categoryField((v) => v.type), showIf: (v) => !special && !isTransfer(v) },
+      { key: 'walletId', label: (v) => (isTransfer(v) || v.type === 'assetBuy' ? 'Dari dompet' : v.type === 'assetSell' ? 'Uang masuk ke' : 'Dompet'), type: 'pick', options: () => walletOptions(preset.walletId), required: debt ? false : 'Pilih dompet.', empty: debt ? 'Tidak memengaruhi saldo dompet' : undefined, createLabel: 'Dompet baru', onCreate: () => walletForm() },
       { key: 'toWalletId', label: 'Ke dompet', type: 'pick', showIf: isTransfer, options: () => walletOptions(preset.toWalletId), required: 'Pilih dompet tujuan.', check: (v) => (v.toWalletId === v.walletId ? 'Dompet asal dan tujuan harus berbeda.' : ''), createLabel: 'Dompet baru', onCreate: () => walletForm() },
-      { key: 'fee', label: 'Biaya admin (bila ada)', type: 'amount', showIf: (v) => isTransfer(v) && !editing },
+      { key: 'fee', label: (v) => (isTransfer(v) ? 'Biaya admin (bila ada)' : 'Bunga dan biaya (bila ada)'), type: 'amount', compact: true, showIf: (v) => (isTransfer(v) && !editing) || repayment, hint: (v) => (repayment ? `Dicatat sebagai ${owner.kind === 'debt' ? 'pengeluaran' : 'pemasukan'}, tidak mengurangi ${owner.kind === 'debt' ? 'hutang' : 'piutang'}.` : '') },
+      { key: 'soldOut', label: 'Semuanya terjual', hint: 'Nilai aset ini menjadi nol.', type: 'toggle', showIf: (v) => v.type === 'assetSell' && !editing },
       { key: 'date', label: 'Tanggal', type: 'date', required: true, quick: true },
       { key: 'note', label: 'Catatan', type: 'text', placeholder: 'Misalnya: makan siang dengan tim' },
-      ...(debt ? [] : [
+      ...(special ? [] : [
         { key: 'eventId', label: 'Acara', type: 'pick', more: true, empty: 'Tidak ada', options: () => eventOptions(preset.eventId), createLabel: 'Acara baru', onCreate: () => eventForm() },
         ...(editing || after ? [] : [{ key: 'repeat', label: 'Ulangi otomatis', type: 'select', more: true, options: [{ value: '', label: 'Tidak diulang' }, { value: 'daily', label: 'Setiap hari' }, { value: 'weekly', label: 'Setiap minggu' }, { value: 'monthly', label: 'Setiap bulan' }, { value: 'yearly', label: 'Setiap tahun' }] }]),
       ]),
@@ -67,7 +79,7 @@ export function transactionForm(preset = {}, { after } = {}) {
     onSubmit: async (v) => { await save(v); toast(editing ? 'Perubahan disimpan.' : 'Transaksi dicatat.'); },
     extra: editing
       ? [{ label: 'Hapus', icon: 'trash', style: 'danger-text', run: () => removeWithUndo('Transaksi dihapus.', [['transactions', preset.id]]) }]
-      : debt || after ? [] : [{ label: 'Simpan & tambah lagi', run: async (v, { validate, reset }) => { if (validate()) { await save(v); toast('Transaksi dicatat.'); reset({ amount: 0, note: '', fee: 0 }); } return false; } }],
+      : special || after ? [] : [{ label: 'Simpan & tambah lagi', run: async (v, { validate, reset }) => { if (validate()) { await save(v); toast('Transaksi dicatat.'); reset({ amount: 0, note: '', fee: 0 }); } return false; } }],
   });
 }
 
@@ -162,20 +174,83 @@ async function deleteCategory(c) {
 
 // ---------- Anggaran ----------
 export function budgetForm(b = {}) {
+  const now = today();
+  const kids = b.id ? budgetSubs(store.data, b) : [];
+  const parent = (v) => get('budgets', v.parentId);
+  const byCategory = (v) => !!v.parentId || v.scope === 'category';
+  const draft = (v) => normalize('budgets', { ...v, id: b.id || 'baru', scope: v.parentId ? 'category' : v.scope });
+  const categories = (v) => {
+    const all = categoryOptions('expense').filter((o) => o.group !== 'sering');
+    const p = parent(v);
+    if (p?.scope !== 'category') return all;
+    const family = categoryFamily(store.data, p.categoryId); // sub dari anggaran Tagihan hanya boleh subkategori Tagihan
+    return all.filter((o) => o.value !== p.categoryId && family.has(o.value));
+  };
+  const periodHint = (v) => {
+    if (v.period === 'custom') return '';
+    const d = draft(v), p = parent(v), notes = [];
+    if (v.period !== 'daily') notes.push(`Sekarang berjalan ${fmtRange(...Object.values(budgetRange(budgetPlan(store.data, d), now)))}.`);
+    if (p && v.period !== 'inherit' && v.amount > 0) notes.push(`Setara ${fmtMoney(subShare(store.data, d, p, now))} dalam periode ${p.name}.`);
+    return notes.join(' ');
+  };
+  const nameOf = (v) => {
+    if (v.name.trim()) return v.name.trim();
+    const base = byCategory(v) ? catInfo(v.categoryId).name : 'Semua pengeluaran';
+    const taken = !v.parentId && mainBudgets().some((x) => x.id !== b.id && x.name.toLowerCase() === base.toLowerCase());
+    return taken ? `${base} (${BUDGET_PERIODS[v.period].toLowerCase()})` : base;
+  };
   formSheet({
-    title: b.id ? 'Ubah anggaran' : 'Anggaran baru',
-    value: { categoryId: '', amount: 0, period: 'monthly', start: '', end: '', walletId: '', ...b },
+    title: b.id ? 'Ubah anggaran' : b.parentId ? `Sub-anggaran ${parent(b).name}` : 'Anggaran baru',
+    value: { name: '', parentId: '', scope: 'category', categoryId: '', amount: 0, auto: false, period: b.parentId ? 'inherit' : 'monthly', every: 1, unit: 'month', start: '', end: '', walletId: '', ...b },
+    onChange: (v, key) => { if (key === 'scope') v.auto = v.scope === 'subs'; },
     fields: [
-      { key: 'categoryId', label: 'Untuk kategori', type: 'pick', layout: 'chips', empty: 'Semua pengeluaran', options: () => categoryOptions('expense').filter((o) => o.group !== 'sering') },
-      { key: 'amount', label: 'Batas pengeluaran', type: 'amount', required: true },
-      { key: 'period', label: 'Periode', type: 'select', options: entries(BUDGET_PERIODS), hint: (v) => (v.period === 'custom' ? '' : 'Mulai lagi dari nol setiap periode baru.') },
-      { key: 'start', label: 'Mulai', type: 'date', required: true, showIf: (v) => v.period === 'custom' },
+      { key: 'scope', label: 'Cakupan', type: 'segmented', showIf: (v) => !v.parentId, options: [{ value: 'category', label: 'Kategori' }, { value: 'all', label: 'Semua' }, { value: 'subs', label: 'Gabungan' }],
+        hint: (v) => ({ category: 'Satu kategori beserta subkategorinya.', all: 'Seluruh pengeluaran, apa pun kategorinya.', subs: 'Kelompok bebas berisi beberapa sub-anggaran, misalnya "Kebutuhan rumah".' }[v.scope]) },
+      { key: 'categoryId', label: 'Kategori', type: 'pick', layout: 'chips', required: 'Pilih kategori.', showIf: byCategory, options: categories, createLabel: 'Kategori baru',
+        onCreate: (v) => categoryForm({ kind: 'expense', parentId: parent(v)?.scope === 'category' ? parent(v).categoryId : '' }),
+        check: (v) => (v.parentId && budgetSubs(store.data, parent(v)).some((x) => x.id !== b.id && x.categoryId === v.categoryId) ? 'Kategori ini sudah punya sub-anggaran di sini.' : '') },
+      { key: 'name', label: 'Nama', type: 'text', placeholder: 'Boleh kosong, mengikuti kategori', check: (v) => {
+        const name = v.name.trim().toLowerCase();
+        if (!name) return !v.parentId && v.scope === 'subs' ? 'Beri nama untuk kelompok ini.' : '';
+        return !v.parentId && mainBudgets().some((x) => x.id !== b.id && x.name.toLowerCase() === name) ? 'Nama ini sudah dipakai.' : '';
+      } },
+      { key: 'auto', label: 'Batas = jumlah sub-anggaran', hint: 'Batasnya ikut berubah saat sub-anggaran ditambah atau diubah.', type: 'toggle', showIf: (v) => !v.parentId },
+      { key: 'amount', label: 'Batas pengeluaran', type: 'amount', required: true, showIf: (v) => !v.auto || !!v.parentId, hint: (v) => {
+        const usual = byCategory(v) && !v.categoryId ? null : v.scope === 'subs' && !v.parentId && !kids.length ? null : usualSpending(store.data, draft(v), now);
+        return usual ? `Kebiasaan Anda sekitar ${fmtMoney(Math.round(usual / 1000) * 1000)} per periode.` : '';
+      } },
+      { key: 'period', label: 'Periode', type: 'select', hint: periodHint, options: (v) => entries(BUDGET_PERIODS).filter((o) => (o.value === 'inherit' ? !!v.parentId : true)).map((o) => ({ ...o, label: { inherit: `Sama dengan ${parent(v)?.name || 'induk'}`, interval: 'Atur sendiri, berulang', custom: 'Tanggal khusus, sekali saja' }[o.value] || o.label })).sort((x, y) => (y.value === 'inherit') - (x.value === 'inherit')) },
+      { key: 'every', label: 'Diulang setiap', type: 'number', showIf: (v) => v.period === 'interval', check: (v) => (Number.isInteger(v.every) && v.every >= 1 ? '' : 'Isi angka 1 atau lebih.') },
+      { key: 'unit', label: 'Satuan', type: 'select', options: entries(TIME_UNITS), showIf: (v) => v.period === 'interval' },
+      { key: 'start', label: (v) => (v.period === 'custom' || v.period === 'interval' ? 'Mulai' : 'Awal periode (boleh kosong)'), type: 'date', showIf: (v) => v.period !== 'daily' && v.period !== 'inherit',
+        hint: (v) => (v.period === 'custom' || v.period === 'interval' ? '' : 'Isi bila tidak mengikuti kalender, misalnya tanggal gajian.'),
+        check: (v) => (!v.start && (v.period === 'custom' || v.period === 'interval') ? 'Pilih tanggal mulai.' : '') },
       { key: 'end', label: 'Selesai', type: 'date', required: true, showIf: (v) => v.period === 'custom', check: (v) => (v.end < v.start ? 'Tanggal selesai harus setelah tanggal mulai.' : '') },
+      { key: 'parentId', label: 'Bagian dari', type: 'pick', more: true, empty: 'Anggaran utama', showIf: () => !kids.length, options: () => mainBudgets().filter((x) => x.id !== b.id).map((x) => ({ value: x.id, label: x.name, icon: x.categoryId ? catInfo(x.categoryId).icon : '🗂️' })) },
       { key: 'walletId', label: 'Hanya dari dompet', type: 'pick', empty: 'Semua dompet', more: true, options: () => walletOptions(b.walletId) },
     ],
-    onSubmit: async (v) => { await store.commit(({ put }) => put('budgets', { ...b, ...v, id: b.id || uid('b') })); toast('Anggaran disimpan.'); },
-    extra: b.id ? [{ label: 'Hapus', icon: 'trash', style: 'danger-text', run: () => removeWithUndo('Anggaran dihapus.', [['budgets', b.id]]) }] : [],
+    onSubmit: async (v) => {
+      const id = b.id || uid('b');
+      await store.commit(({ put }) => put('budgets', { ...draft(v), name: nameOf(v), id }));
+      const target = v.parentId || id;
+      toast(v.parentId ? 'Sub-anggaran disimpan.' : 'Anggaran disimpan.', b.id ? undefined : { label: v.parentId ? 'Tambah lagi' : 'Tambah sub-anggaran', run: () => budgetForm({ parentId: target }) });
+    },
+    extra: b.id ? [{ label: 'Hapus', icon: 'trash', style: 'danger-text', run: () => deleteBudget(b, kids) }] : [],
   });
+}
+async function deleteBudget(b, kids) {
+  let answer = 'semua';
+  if (kids.length) {
+    answer = await choose({ title: `Hapus ${b.name}?`, text: `Anggaran ini punya ${kids.length} sub-anggaran. Transaksinya tidak ikut terhapus.`, choices: [
+      { value: 'semua', label: `Hapus beserta ${kids.length} sub-anggaran`, style: 'danger' }, { value: 'lepas', label: 'Hapus induknya saja' }, { value: '', label: 'Batal' }] });
+    if (!answer) return false;
+  }
+  if (answer === 'semua') { await removeWithUndo('Anggaran dihapus.', [b, ...kids].map((x) => ['budgets', x.id])); return; }
+  await store.commit(({ put, remove }) => {
+    kids.forEach((x) => { const p = budgetPlan(store.data, x); put('budgets', { ...x, parentId: '', period: p.period, every: p.every, unit: p.unit, start: p.start, end: p.end, walletId: p.walletId }); });
+    remove('budgets', b.id);
+  });
+  toast('Induk dihapus. Sub-anggarannya kini berdiri sendiri.');
 }
 
 // ---------- Hutang & piutang ----------
@@ -187,10 +262,10 @@ export function debtForm(d = {}) {
     fields: [
       { key: 'kind', label: 'Jenis', type: 'segmented', showIf: () => isNew, options: [{ value: 'debt', label: 'Saya berhutang' }, { value: 'loan', label: 'Saya meminjamkan' }] },
       { key: 'person', label: (v) => (v.kind === 'debt' ? 'Berhutang kepada' : 'Dipinjam oleh'), type: 'text', required: true, list: [...new Set(list('debts').map((x) => x.person))] },
-      { key: 'amount', label: 'Jumlah', type: 'amount', required: true, showIf: () => isNew },
-      { key: 'walletId', label: (v) => (v.kind === 'debt' ? 'Uang masuk ke' : 'Uang diambil dari'), type: 'pick', showIf: () => isNew, options: () => walletOptions(), empty: 'Tidak memengaruhi saldo dompet' },
+      { key: 'amount', label: d.walletId === '' ? 'Sisa pokok sekarang' : 'Jumlah', type: 'amount', required: true, showIf: () => isNew },
+      { key: 'walletId', label: (v) => (v.kind === 'debt' ? 'Uang masuk ke' : 'Uang diambil dari'), type: 'pick', showIf: () => isNew, options: () => walletOptions(), empty: 'Tidak memengaruhi saldo dompet', hint: 'Untuk pinjaman yang sudah ada sebelum Anda mulai mencatat, pilih "Tidak memengaruhi saldo dompet".' },
       { key: 'date', label: 'Tanggal pinjam', type: 'date', required: true, quick: true, showIf: () => isNew },
-      { key: 'dueDate', label: 'Jatuh tempo', type: 'date' },
+      { key: 'dueDate', label: 'Jatuh tempo atau lunas pada', type: 'date', hint: 'Lebih dari setahun lagi berarti kewajiban jangka panjang di neraca.' },
       { key: 'note', label: 'Catatan', type: 'text' },
     ],
     onSubmit: async (v) => {
@@ -272,5 +347,78 @@ export function eventForm(ev = {}) {
       } }] : [],
     });
     dlg.addEventListener('close', () => resolve(saved));
+  });
+}
+
+// ---------- Aset ----------
+const ASSET_ICONS = { deposit: '🏦', gold: '🪙', securities: '📈', crypto: '🔗', pension: '🛡️', rental: '🏘️', business: '🏪', home: '🏠', vehicle: '🚗', valuable: '💍', other: '💎' };
+// Satu penilaian per aset per hari. ID tetap, jadi memperbarui dua kali sehari menimpa yang lama.
+const valuation = (assetId, date, amount, note = '', later = 0) => ({ id: `nilai-${assetId}-${date}`, assetId, date, amount, note, createdAt: new Date(Date.now() + later).toISOString() });
+
+export function assetForm(a = {}) {
+  const id = a.id || uid('a'), isNew = !a.id;
+  formSheet({
+    title: isNew ? 'Aset baru' : 'Ubah aset',
+    value: { name: '', type: 'gold', icon: ASSET_ICONS[a.type || 'gold'], amount: 0, date: today(), walletId: '', cost: 0, note: '', ...a },
+    onChange: (v, key) => { if (key === 'type' && Object.values(ASSET_ICONS).includes(v.icon)) v.icon = ASSET_ICONS[v.type]; },
+    fields: [
+      { key: 'type', label: 'Jenis', type: 'select', options: entries(ASSET_TYPES) },
+      { key: 'name', label: 'Nama', type: 'text', required: true, placeholder: 'Misalnya: Emas Antam 25 gram', check: (v) => (list('assets').some((x) => x.id !== id && x.name.toLowerCase() === v.name.trim().toLowerCase()) ? 'Nama ini sudah dipakai.' : '') },
+      { key: 'amount', label: (v) => (v.walletId ? 'Harga beli' : 'Nilai sekarang'), type: 'amount', required: true, showIf: () => isNew, hint: 'Perkiraan harga bila dijual. Boleh dihitung, misalnya 25 × 1.450.000.' },
+      { key: 'date', label: (v) => (v.walletId ? 'Tanggal beli' : 'Per tanggal'), type: 'date', required: true, quick: true, showIf: () => isNew },
+      { key: 'walletId', label: 'Cara memperoleh', type: 'pick', showIf: () => isNew, empty: 'Sudah dimiliki sebelumnya', options: () => walletOptions(), hint: (v) => (v.walletId ? 'Saldo dompet ini berkurang, tetapi tidak dihitung sebagai pengeluaran.' : 'Pilih dompet bila baru dibeli dengan uang dari sana.') },
+      { key: 'cost', label: 'Harga beli dulu (boleh kosong)', type: 'amount', compact: true, more: true, showIf: (v) => !v.walletId, hint: 'Untuk menghitung untung atau rugi.' },
+      { key: 'icon', label: 'Ikon', type: 'icon', more: true },
+      { key: 'note', label: 'Catatan', type: 'text', more: true },
+    ],
+    onSubmit: async (v) => {
+      await store.commit(({ put }) => {
+        put('assets', { ...a, id, name: v.name.trim(), type: v.type, icon: v.icon, note: v.note, cost: isNew && v.walletId ? 0 : v.cost });
+        if (isNew && v.walletId) put('transactions', { id: uid('t'), date: v.date, type: 'assetBuy', amount: v.amount, walletId: v.walletId, assetId: id, createdAt: new Date().toISOString() });
+        else if (isNew) put('valuations', valuation(id, v.date, v.amount));
+      });
+      toast('Aset disimpan.', isNew ? { label: 'Tambah lagi', run: () => assetForm() } : undefined);
+    },
+    extra: isNew ? [] : [{ label: 'Hapus', icon: 'trash', style: 'danger-text', run: async () => {
+      const txs = assetTxs(store.data, id), values = assetValuations(store.data, id);
+      if (!(await confirmSheet({ title: `Hapus ${a.name}?`, text: `Riwayat nilainya${txs.length ? ` dan ${txs.length} transaksi jual belinya ikut terhapus, sehingga saldo dompet berubah` : ' ikut terhapus'}. Kalau aset ini dijual, pakai tombol Jual supaya riwayatnya tetap ada.`, ok: 'Hapus' }))) return false;
+      location.hash = '#/neraca';
+      await removeWithUndo('Aset dihapus.', [['assets', id], ...values.map((x) => ['valuations', x.id]), ...txs.map((x) => ['transactions', x.id])]);
+    } }],
+  });
+}
+
+export function valuationForm(a, v) {
+  formSheet({
+    title: v ? 'Ubah penilaian' : `Nilai ${a.name}`,
+    value: { amount: assetValue(store.data, a.id), date: today(), note: '', ...v },
+    fields: [
+      { key: 'amount', label: 'Nilai', type: 'amount', filled: true, hint: 'Boleh dihitung, misalnya 25 × 1.450.000.' },
+      { key: 'date', label: 'Per tanggal', type: 'date', required: true, quick: true, hint: 'Isi tanggal lampau untuk melengkapi riwayat.' },
+      { key: 'note', label: 'Catatan', type: 'text' },
+    ],
+    onSubmit: async (x) => {
+      await store.commit(({ put, remove }) => { if (v) remove('valuations', v.id); put('valuations', valuation(a.id, x.date, x.amount, x.note)); });
+      toast('Nilai aset disimpan.');
+    },
+    extra: v ? [{ label: 'Hapus', icon: 'trash', style: 'danger-text', run: () => removeWithUndo('Penilaian dihapus.', [['valuations', v.id]]) }] : [],
+  });
+}
+
+// Memperbarui nilai semua aset sekaligus, cocok dilakukan sebulan sekali.
+export function revalueForm() {
+  const owned = list('assets').map((a) => ({ a, value: assetValue(store.data, a.id) })).filter((x) => x.value > 0);
+  formSheet({
+    title: 'Perbarui nilai aset', submit: 'Simpan semua',
+    value: { date: today(), ...Object.fromEntries(owned.map((x) => [x.a.id, x.value])) },
+    fields: [
+      { key: 'info', type: 'note', label: 'Biarkan angka yang masih sama. Semuanya dicatat sebagai nilai per tanggal ini.' },
+      { key: 'date', label: 'Per tanggal', type: 'date', required: true },
+      ...owned.map(({ a }) => ({ key: a.id, label: `${a.icon} ${a.name}`, type: 'amount', compact: true, filled: true })),
+    ],
+    onSubmit: async (v) => {
+      await store.commit(({ put }) => owned.forEach(({ a }) => put('valuations', valuation(a.id, v.date, v[a.id]))));
+      toast('Nilai semua aset diperbarui.');
+    },
   });
 }

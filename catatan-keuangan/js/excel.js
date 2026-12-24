@@ -1,15 +1,16 @@
 // Menerjemahkan data aplikasi <-> workbook Excel.
 // ExcelJS diterima sebagai parameter supaya modul ini bisa berjalan di Web Worker dan di tes.
-import { TABLES, TABLE_NAMES, TX_TYPES, emptyData, normalize } from './schema.js';
-import { balances, debtStatus, monthlySeries, nextAfter, rootCategory } from './logic.js';
-import { addDays, hash, isDate, monthOf, parseAmount, today } from './util.js';
+import { TABLES, TABLE_NAMES, TX_TYPES, budgetTitle, emptyData, normalize } from './schema.js';
+import { INFLOW, assetValue, balanceSheet, balances, budgetLimit, budgetStatus, debtStatus, monthlySeries, nextAfter, rootCategory } from './logic.js';
+import { addDays, fmtDate, hash, isDate, monthOf, monthRange, parseAmount, shiftMonth, today } from './util.js';
 
 const SUMMARY = 'Ringkasan';
-const APP_SHEETS = new Set([SUMMARY, ...TABLE_NAMES.map((t) => TABLES[t].sheet)]);
+const BALANCE = 'Neraca';
+const APP_SHEETS = new Set([SUMMARY, BALANCE, ...TABLE_NAMES.map((t) => TABLES[t].sheet)]);
 const GREEN = 'FF0E5A43';
 const MONEY = '#,##0;[Red]-#,##0';
 const DATE = 'dd/mm/yyyy';
-const MONEY_LABELS = new Set(['Jumlah', 'Saldo Awal', 'Saldo Saat Ini', 'Target', 'Batas', 'Sisa', 'Pemasukan', 'Pengeluaran', 'Selisih', 'Saldo']);
+const MONEY_LABELS = new Set(['Jumlah', 'Saldo Awal', 'Saldo Saat Ini', 'Target', 'Batas', 'Sisa', 'Terpakai', 'Nilai', 'Nilai Sekarang', 'Harga Beli Awal', 'Aset Total', 'Kewajiban Total', 'Kekayaan Bersih', 'Pemasukan', 'Pengeluaran', 'Selisih', 'Saldo']);
 
 export class ExcelError extends Error {
   constructor(message) { super(message); this.name = 'ExcelError'; }
@@ -19,6 +20,13 @@ export class ExcelError extends Error {
 const COMPUTED = {
   transactions: [{ after: 'categoryId', label: 'Kategori Induk', width: 20 }],
   wallets: [{ after: 'initial', label: 'Saldo Saat Ini', width: 17, numFmt: MONEY }],
+  budgets: [
+    { after: 'auto', label: 'Terpakai', width: 16, numFmt: MONEY },
+    { after: 'auto', label: 'Sisa', width: 16, numFmt: MONEY },
+    { after: 'end', label: 'Periode Dari', width: 14, numFmt: DATE },
+    { after: 'end', label: 'Periode Sampai', width: 15, numFmt: DATE },
+  ],
+  assets: [{ after: 'cost', label: 'Nilai Sekarang', width: 18, numFmt: MONEY }],
   debts: [{ after: 'kind', label: 'Sisa', width: 16, numFmt: MONEY }],
 };
 const idLabel = (f) => `${f.label} (ID)`;
@@ -27,7 +35,7 @@ function columnsOf(table) {
   const { fields } = TABLES[table];
   const cols = [];
   for (const f of fields.filter((x) => !x.hidden)) {
-    cols.push({ label: f.label, field: f, width: f.width, numFmt: { number: f.key === 'interval' ? '0' : MONEY, date: DATE, text: '@' }[f.type] });
+    cols.push({ label: f.label, field: f, width: f.width, numFmt: { number: f.key === 'interval' || f.key === 'every' ? '0' : MONEY, date: DATE, text: '@' }[f.type] });
     for (const c of COMPUTED[table] || []) if (c.after === f.key) cols.push({ ...c, computed: true });
   }
   const visible = cols.length;
@@ -54,7 +62,7 @@ export async function buildWorkbook(ExcelJS, data, templateBytes = null, now = t
   wb.creator = 'Catatan Keuangan';
   wb.calcProperties = { fullCalcOnLoad: true };
 
-  const order = [writeSummary(wb, data, now), ...TABLE_NAMES.map((t) => writeTable(wb, data, t, now)), ...extras];
+  const order = [writeSummary(wb, data, now), writeBalance(wb, data, now), ...TABLE_NAMES.map((t) => writeTable(wb, data, t, now)), ...extras];
   order.forEach((ws, i) => { ws.orderNo = i + 1; });
   wb.views = [{ x: 0, y: 0, width: 20000, height: 12000, firstSheet: 0, activeTab: 0, visibility: 'visible' }];
   return wb.xlsx.writeBuffer();
@@ -74,6 +82,12 @@ function styleHeader(row, count) {
 
 const sortKey = {
   transactions: (a, b) => cmp(a.date, b.date) || cmp(a.createdAt, b.createdAt) || cmp(a.id, b.id),
+  valuations: (a, b) => cmp(a.date, b.date) || cmp(a.createdAt, b.createdAt) || cmp(a.id, b.id),
+  // Setiap induk langsung diikuti sub-anggarannya.
+  budgets: (a, b, data) => {
+    const top = (x) => (data.budgets[x.parentId] || x), A = top(a), B = top(b);
+    return cmp(A.name, B.name) || cmp(A.id, B.id) || cmp(a !== A, b !== B) || cmp(a.name, b.name) || cmp(a.id, b.id);
+  },
 };
 const cmp = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 
@@ -84,14 +98,16 @@ function writeTable(wb, data, table, now) {
   ws.columns = cols.map((c) => ({ header: c.label, width: c.width || 14, hidden: !!c.hidden, style: { ...(c.numFmt && { numFmt: c.numFmt }), alignment: { horizontal: c.numFmt === MONEY ? 'right' : 'left', indent: c.numFmt === MONEY ? 1 : 0 } } }));
 
   const recs = Object.values(data[table]);
-  if (sortKey[table]) recs.sort(sortKey[table]);
+  if (sortKey[table]) recs.sort((a, b) => sortKey[table](a, b, data));
   const computed = computeColumns(data, table, now);
   recs.forEach((rec, i) => {
     ws.addRow(cols.map((c) => {
       if (c.id) return rec.id;
       if (c.updatedAt) return rec.updatedAt;
       if (c.refId) return rec[c.refId.key] || null;
-      if (c.computed) return computed(rec, i + 2);
+      if (c.computed) return computed(rec, i + 2, c.label);
+      if (table === 'budgets' && c.field.key === 'amount') return budgetLimit(data, rec, now);
+      if (table === 'budgets' && rec.period !== 'interval' && ['every', 'unit'].includes(c.field.key)) return null;
       return toCell(data, c.field, rec[c.field.key]);
     }));
   });
@@ -111,8 +127,9 @@ function writeTable(wb, data, table, now) {
   return ws;
 }
 
+const toDate = (s) => (s ? new Date(s + 'T00:00:00Z') : null);
 function toCell(data, f, v) {
-  if (f.type === 'date') return v ? new Date(v + 'T00:00:00Z') : null;
+  if (f.type === 'date') return toDate(v);
   if (f.type === 'enum') return f.options[v];
   if (f.type === 'bool') return v ? 'Ya' : null;
   if (f.type === 'number') return v === 0 && !f.required && f.key !== 'initial' ? null : v;
@@ -123,6 +140,13 @@ function toCell(data, f, v) {
 function computeColumns(data, table, now) {
   if (table === 'transactions') return (r) => data.categories[rootCategory(data, r.categoryId)]?.name || null;
   if (table === 'debts') return (r) => debtStatus(data, r).remaining;
+  if (table === 'assets') return (r) => assetValue(data, r.id, now);
+  if (table === 'budgets') {
+    return (r, row, label) => {
+      const s = budgetStatus(data, r, now);
+      return { Terpakai: s.spent, Sisa: s.remaining, 'Periode Dari': toDate(s.from), 'Periode Sampai': toDate(s.to) }[label];
+    };
+  }
   if (table === 'wallets') {
     const saldo = balances(data, now); // transaksi bertanggal nanti belum dihitung, sama seperti di aplikasi
     const names = Object.values(data.wallets).map((w) => w.name.toLowerCase());
@@ -133,7 +157,7 @@ function computeColumns(data, table, now) {
       // Rumus memakai nama dompet; bila ada nama kembar, tulis angkanya langsung agar tidak salah hitung.
       if (names.filter((n) => n === r.name.toLowerCase()).length > 1) return saldo[r.id];
       return {
-        formula: `$C${row}+${sum(from, row, 'income')}+${sum(from, row, 'debtIn')}+${sum(to, row, 'transfer')}-${sum(from, row, 'expense')}-${sum(from, row, 'debtOut')}-${sum(from, row, 'transfer')}`,
+        formula: `$C${row}+${sum(to, row, 'transfer')}${Object.keys(TX_TYPES).map((t) => (INFLOW.has(t) ? '+' : '-') + sum(from, row, t)).join('')}`,
         result: saldo[r.id],
       };
     };
@@ -175,6 +199,54 @@ function writeSummary(wb, data, now) {
     ws.getCell(`G${i + 5}`).value = { formula: `${TABLES.wallets.sheet}!$${saldoCol}$${i + 2}`, result: saldo[w.id] };
     ws.getCell(`G${i + 5}`).numFmt = MONEY;
   });
+  return ws;
+}
+
+function writeBalance(wb, data, now) {
+  const ws = wb.addWorksheet(BALANCE, { views: [{ state: 'frozen', ySplit: 4 }] });
+  ws.columns = [{ width: 32 }, { width: 19 }, { width: 3 }, { width: 32 }, { width: 19 }, { width: 3 }, { width: 18 }, { width: 19 }, { width: 19 }, { width: 19 }];
+  ws.getCell('A1').value = 'Neraca Kekayaan';
+  ws.getCell('A1').font = { name: 'Calibri', bold: true, size: 16, color: { argb: GREEN } };
+  ws.getCell('A2').value = `Posisi per ${fmtDate(now)}. Sheet ini ditulis ulang oleh aplikasi dari sheet Dompet, Aset, dan Hutang Piutang.`;
+  ws.getCell('A2').font = { name: 'Calibri', size: 11, italic: true, color: { argb: 'FF666666' } };
+  ws.getRow(4).values = ['Aset', 'Nilai', null, 'Kewajiban', 'Nilai', null, 'Akhir Bulan', 'Aset Total', 'Kewajiban Total', 'Kekayaan Bersih'];
+  styleHeader(ws.getRow(4), 10);
+
+  const sheet = balanceSheet(data, now);
+  const line = (L, V, r, label, value, bold, indent = 0) => {
+    ws.getCell(`${L}${r}`).value = label;
+    ws.getCell(`${L}${r}`).alignment = { indent };
+    ws.getCell(`${V}${r}`).value = value;
+    ws.getCell(`${V}${r}`).numFmt = MONEY;
+    if (bold) for (const c of [L, V]) ws.getCell(`${c}${r}`).font = { name: 'Calibri', size: 11, bold: true };
+  };
+  const side = (L, V, groups) => {
+    let r = 5;
+    const subtotals = [];
+    for (const g of groups) {
+      line(L, V, r, g.label, { formula: `SUM(${V}${r + 1}:${V}${r + g.items.length})`, result: g.total }, true);
+      subtotals.push(`${V}${r}`);
+      g.items.forEach((x, i) => line(L, V, r + 1 + i, x.name, x.value, false, 1));
+      r += g.items.length + 2;
+    }
+    return { next: r, sum: subtotals.join('+') || '0' };
+  };
+  const left = side('A', 'B', sheet.assets), right = side('D', 'E', sheet.liabilities);
+  const end = Math.max(left.next, right.next);
+  line('A', 'B', end, 'Total aset', { formula: left.sum, result: sheet.totalAssets }, true);
+  line('D', 'E', end, 'Total kewajiban', { formula: right.sum, result: sheet.totalLiabilities }, true);
+  line('D', 'E', end + 1, 'Kekayaan bersih', { formula: `B${end}-E${end}`, result: sheet.netWorth }, true);
+
+  const first = [...Object.values(data.transactions), ...Object.values(data.valuations)].reduce((m, x) => (x.date < m ? x.date : m), now);
+  for (let i = 0, ym = monthOf(now); i < 36 && ym >= monthOf(first); i++, ym = shiftMonth(ym, -1)) {
+    const s = i ? balanceSheet(data, monthRange(ym).to) : sheet, r = i + 5;
+    line('G', 'H', r, toDate(ym + '-01'), s.totalAssets);
+    ws.getCell(`G${r}`).numFmt = 'mmmm yyyy';
+    ws.getCell(`G${r}`).alignment = { horizontal: 'left' };
+    ws.getCell(`I${r}`).value = s.totalLiabilities;
+    ws.getCell(`J${r}`).value = { formula: `H${r}-I${r}`, result: s.netWorth };
+    for (const c of 'IJ') ws.getCell(`${c}${r}`).numFmt = MONEY;
+  }
   return ws;
 }
 
@@ -288,6 +360,7 @@ export async function parseWorkbook(ExcelJS, bytes, base = null, now = today()) 
     // Nama yang belum dikenal: buatkan, jangan dibuang.
     const rec = { id: `x-${hash(table + (kind || '') + key(name))}`, [nameKey]: text(name), updatedAt: '' };
     if (kind) rec.kind = kind;
+    if (table === 'budgets') Object.assign(rec, { scope: 'subs', auto: true });
     data[table][rec.id] = normalize(table, rec);
     return rec.id;
   };
@@ -303,6 +376,12 @@ export async function parseWorkbook(ExcelJS, bytes, base = null, now = today()) 
         if (f.table === 'categories') kind = t === 'categories' ? rec.kind || 'expense' : t === 'budgets' ? 'expense' : rec.type;
         if (f.table === 'categories' && kind !== 'expense' && kind !== 'income') { rec[f.key] = ''; continue; }
         rec[f.key] = resolve(f.table, ref, kind);
+      }
+      for (const f of TABLES[t].fields)
+        if (f.type === 'ref' && f.required && !rec[f.key]) problems.push(`${TABLES[t].sheet} baris ${row.number}: kolom ${f.label} masih kosong`);
+      if (t === 'budgets') {
+        if (rec.amount === '' && !rec.auto) problems.push(`${TABLES[t].sheet} baris ${row.number}: kolom Batas masih kosong`);
+        if (!rec.name) { rec.name = budgetTitle(data, { ...rec, scope: rec.scope || 'category' }); dirty = true; }
       }
       if (t === 'transactions' || t === 'recurring') checkWallet(t, row, rec);
       if (t === 'recurring' && rec.start && !rec.next) { rec.next = nextAfter({ freq: 'monthly', ...rec }, addDays(now, -1)); dirty = true; }
